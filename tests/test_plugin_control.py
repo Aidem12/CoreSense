@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py_modules"))
@@ -42,6 +42,8 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         self.dir = Path(tmp.name)
         decky = ModuleType("decky")
         decky.DECKY_PLUGIN_SETTINGS_DIR = tmp.name
+        decky.emit = AsyncMock()
+        self.emit = decky.emit
         spec = importlib.util.spec_from_file_location("coresense_plugin", ROOT / "main.py")
         self.module = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"decky": decky}):
@@ -150,3 +152,30 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.plugin.session.last_config, self.plugin.config)
         await self.plugin.delete_profile(570)
         self.assertEqual((await self.plugin.get_state())["profiles"], [])
+
+    async def test_notifies_the_curve_when_a_game_starts_and_closes(self):
+        self.running.return_value = 99          # already running when Decky starts: no toast
+        await self.start()
+        await self.plugin.set_enabled(True)
+
+        async def check(app):
+            self.running.return_value = app
+            self.plugin.next_app_check = 0
+            async with self.plugin.lock:
+                await self.plugin._step()
+
+        await check(99)
+        self.emit.assert_not_called()
+        await check(570)
+        low, high = self.plugin.config["low"], self.plugin.config["high"]
+        self.emit.assert_awaited_with("curve_changed", 570, 99, False, low, high)
+        await self.plugin.set_profile(True)
+        await self.plugin.save_settings({**self.plugin.config, "low": 50, "high": 70})
+        await check(0)
+        self.emit.assert_awaited_with("curve_changed", 0, 570, False, low, high)
+        await check(570)
+        self.emit.assert_awaited_with("curve_changed", 570, 0, True, 50, 70)
+        self.emit.reset_mock()
+        await self.plugin.set_enabled(False)    # control off: the curve is not applied, no toast
+        await check(0)
+        self.emit.assert_not_called()

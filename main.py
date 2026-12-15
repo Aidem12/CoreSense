@@ -44,6 +44,7 @@ class Plugin:
         self.profiles_file = folder / "profiles.json"
         self.profiles = load_profiles(self.profiles_file)
         self.app = 0
+        self.app_known = False   # no notification for a game already running at start
         self.next_app_check = 0
         self.hw = Hardware()
         self.session = Session(Path(__file__).resolve().parent)
@@ -76,6 +77,15 @@ class Plugin:
                 await self._sync_overlay()
             await asyncio.sleep(1)
 
+    async def _announce(self, app, previous):
+        """Tell the panel which curve applies after a game starts or closes."""
+        curve = self.effective()
+        emit = getattr(decky, "emit", None)
+        if emit:
+            with contextlib.suppress(Exception):
+                await emit("curve_changed", app, previous, str(app) in self.profiles,
+                           curve["low"], curve["high"])
+
     def effective(self):
         """Curve in use: the running game's profile, otherwise the global one."""
         return self.profiles.get(str(self.app), self.config)
@@ -85,9 +95,13 @@ class Plugin:
         if now >= self.next_app_check:
             self.next_app_check = now + APP_EVERY
             try:
-                self.app = await asyncio.to_thread(running_app)
+                app = await asyncio.to_thread(running_app)
             except OSError:
-                self.app = 0
+                app = 0
+            previous, self.app = self.app, app
+            if self.app_known and app != previous and self.wanted:
+                await self._announce(app, previous)
+            self.app_known = True
         if not self.session.key and now >= self.next_probe:
             try:
                 self.hw.discover()

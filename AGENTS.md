@@ -36,6 +36,10 @@ Guide for agents working on CoreSense.
 
 `get_state`, `save_settings`, `set_profile(bool)`, `delete_profile(appid)`, `save_preferences`, `set_enabled(bool)`, `recover`, `get_log`.
 
+## Backend events
+
+`curve_changed(app, previous, has_profile, low, high)`: emitted when the running game changes while fan control is on.
+
 ## Validation
 
 ```sh

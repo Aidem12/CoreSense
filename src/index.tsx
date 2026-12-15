@@ -1,9 +1,10 @@
-import { callable, definePlugin } from "@decky/api";
+import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import {
   ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField, staticClasses,
 } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FaThermometerHalf } from "react-icons/fa";
+import { FaFan, FaHome, FaThermometerHalf } from "react-icons/fa";
+import type { IconType } from "react-icons";
 
 type Config = {
   low: number; high: number; min_speed: number; max_speed: number; spike: number;
@@ -318,9 +319,56 @@ function Panel() {
   </>;
 }
 
-export default definePlugin(() => ({
+// Toasts in the style of Decky Battery Alert: white icon on a coloured square.
+const toastClass = "coresense-toast";
+const toastCss = `
+.${toastClass}, .${toastClass} > div { height: auto !important; max-height: none !important; }
+.${toastClass} div:not(.coresense-swatch) {
+  white-space: normal !important; text-overflow: clip !important;
+  overflow: visible !important; -webkit-line-clamp: unset !important;
+}`;
+const TITLE_MAX = 28; // Steam toasts cut longer titles
+
+function Swatch({ color, Icon }: { color: string; Icon: IconType }) {
+  return <div className="coresense-swatch" style={{
+    width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center",
+  }}>
+    <div className="coresense-swatch" style={{
+      width: 34, height: 34, borderRadius: 6, background: color,
+      boxShadow: "inset 0 0 0 1px rgba(255, 255, 255, 0.18)",
+      display: "flex", alignItems: "center", justifyContent: "center",
+    }}>
+      <Icon size={20} color="#FFFFFF" aria-hidden />
+    </div>
+  </div>;
+}
+
+function curveToast(app: number, previous: number, profile: boolean, low: number, high: number) {
+  const range = `${low}–${high} °C`;
+  const name = app ? appName(app) : previous ? appName(previous) : "";
+  const title = app ? name : "De vuelta al menú";
+  const body = app
+    ? (profile ? `Usando curva personalizada · ${range}` : `Usando curva global · ${range}`)
+    : `${name ? `${name} se cerró. ` : ""}Curva global · ${range}`;
+  toaster.toast({
+    title: title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1)}…` : title,
+    body: <span style={{ display: "block", whiteSpace: "normal", overflowWrap: "anywhere", lineHeight: 1.3 }}>
+      <style>{toastCss}</style>
+      {body}
+    </span>,
+    logo: <Swatch color={app ? (profile ? "#7c4dff" : "#1a9fff") : "#4b5563"} Icon={app ? FaFan : FaHome} />,
+    className: toastClass,
+    showToast: true,
+  });
+}
+
+export default definePlugin(() => {
+  const listener = addEventListener<[number, number, boolean, number, number]>("curve_changed", curveToast);
+  return {
   name: "CoreSense",
   titleView: <div className={staticClasses.Title}>CoreSense</div>,
   content: <Panel />,
   icon: <FaThermometerHalf />,
-}));
+  onDismount() { removeEventListener("curve_changed", listener); },
+  };
+});

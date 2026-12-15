@@ -13,6 +13,7 @@ The panel is in Spanish.
 - **Spike filter**: a rise has to last a few seconds (8 by default, adjustable 0–20) before the curve reacts, so opening an app or loading a game does not spin the fan up. Readings past the 100 % point always count at once.
 - The curve follows the hottest of CPU and GPU.
 - **Per-game profiles**: while a game is running, give it its own curve. It is used only while that game is open; otherwise the global curve applies. Saved profiles can be deleted from the panel.
+- **Notifications**: when a game starts, a toast shows its name and the curve in use (custom or global, with its range); when it closes, it shows that the global curve is back. Only while fan control is on.
 - **The toggle remembers your choice.** If SteamOS takes the fan back (for example when it applies its own settings) or a check fails, CoreSense returns control to SteamOS safely, explains what happened in the panel and re-engages automatically when it can.
 - **Start with the console** (optional): turns fan control on every time Decky starts.
 - Valve's controller keeps the factory curve and can always ask for more cooling, including for the SSD.
