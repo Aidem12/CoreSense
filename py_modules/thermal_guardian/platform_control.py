@@ -1,0 +1,119 @@
+"""SteamOS capability checks. No hardware writes in this module."""
+import hashlib
+import json
+import os
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+RUN = Path("/run/decky-thermal-guardian")
+NATIVE = "jupiter-fan-control.service"
+GUARD = "decky-thermal-guardian.service"
+RESTORE = "decky-thermal-restore.service"
+TIMER = "decky-thermal-restore.timer"
+STOCK = Path("/usr/share/jupiter-fan-control")
+SCRIPT = STOCK / "fancontrol.py"
+PROFILE = STOCK / "jupiter-config.yaml"
+UNITS = Path("/run/systemd/system")
+SYSTEMCTL = "/usr/bin/systemctl"
+LEASE_SECONDS = 7
+HOST_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+
+# Script, LCD profile and unit must belong to the same Valve source revision.
+PROFILE_A = "ef24ce0d56ed8f29bb8c29f12a12a6f9e4ccee3cb73d480943abdc4fa4af1908"
+PROFILE_B = "cf75c1c44b92780064644c321af56ee307aa907cb1763ee6e09633a8a965ff00"
+UNIT_A = "009987dafb8239f7ca27236b0f8570b9ce1d9aaefccb74aab02601b5f846b3c9"
+UNIT_B = "da312e2ff6e8a7eff825171aeaa9d957addaa8323a8f8ab3efe43d682d740fc6"
+SUPPORTED = {
+    "638e1dfa109d580cd3d618b264240f1f72fb064b53108d3729f1b29a1b5baeeb": (PROFILE_A, UNIT_A),
+    "0f563eecfd195fd4f48ab0d385ab5756c1653912a84e577242f0af473c120abb": (PROFILE_A, UNIT_B),
+    "61da17758ae64853b9a4ab02e91f14ebdf8c832495e319df07c3a2f79c4ebac1": (PROFILE_B, UNIT_B),
+    "87063d7194e3fc5bb46f9041f43ae91c8c506b943a1cda74e5d2bc8f8eb7d019": (PROFILE_B, UNIT_B),
+    "7568c994d3213f3741c702994f846fd5a9bfee5317aaaf2a2f5b6e175e958a53": (PROFILE_B, UNIT_B),
+}
+PID_HASH = {
+    "638e1dfa109d580cd3d618b264240f1f72fb064b53108d3729f1b29a1b5baeeb": "7a2de377b0de560d5df4cdd863d7b5a10d08cd8e1ba8ca28efed4c7a2f464df3",
+    "0f563eecfd195fd4f48ab0d385ab5756c1653912a84e577242f0af473c120abb": "b548a9bbc8b1feb191a41fc98207faebae2a5be9898a9bd24c888f43cd985a06",
+    "61da17758ae64853b9a4ab02e91f14ebdf8c832495e319df07c3a2f79c4ebac1": "b548a9bbc8b1feb191a41fc98207faebae2a5be9898a9bd24c888f43cd985a06",
+}
+
+
+def boot():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def ctl(*args):
+    proc = subprocess.run([SYSTEMCTL, "--system", *args], env=HOST_ENV, capture_output=True, text=True, timeout=12)
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip()[:240] or "systemd rechazó la operación")
+    return proc.stdout.strip()
+
+
+def prop(unit, name):
+    return ctl("show", unit, "-p", name, "--value")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def stock_matches(script_hash=None):
+    fragment = Path(prop(NATIVE, "FragmentPath"))
+    if script_hash is None:
+        script_hash = digest(SCRIPT)
+    return (fragment == Path("/usr/lib/systemd/system") / NATIVE
+            and not prop(NATIVE, "DropInPaths")
+            and prop(NATIVE, "NeedDaemonReload") == "no"
+            and SUPPORTED.get(script_hash) == (digest(PROFILE), digest(fragment))
+            and (script_hash not in PID_HASH or digest(STOCK / "PID.py") == PID_HASH[script_hash]))
+
+
+def available(hw):
+    if not hw.lcd_interface():
+        return "Se requiere SteamOS en LCD Jupiter, BIOS F7A compatible e interfaz de RPM."
+    if None in hw.sample().values() or not hw.fault_free() or not hw.native_inputs_ready():
+        return "Falta un sensor válido o el ventilador indica un fallo."
+    if os.geteuid() != 0 or not Path("/run/systemd/system").is_dir():
+        return "Faltan permisos de Decky o el supervisor systemd."
+    if not stock_matches():
+        return "Versión o personalización del controlador de Valve sin soporte."
+    if prop(NATIVE, "ActiveState") != "active" or prop(NATIVE, "SubState") != "running":
+        return "Activa el control actualizado del ventilador de SteamOS."
+    for unit in (GUARD, RESTORE, TIMER, "fancontrol.service", "thinkfan.service", "coolercontrold.service"):
+        result = subprocess.run([SYSTEMCTL, "--system", "is-active", unit], env=HOST_ENV, capture_output=True,
+                                text=True, timeout=4)
+        if result.stdout.strip() in ("active", "activating", "deactivating", "reloading"):
+            return "Hay un servicio de ventilación o recuperación en uso."
+        if result.stdout.strip() not in ("inactive", "failed", "unknown"):
+            return "No se pudo determinar el estado de los servicios de ventilación."
+    return ""
+
+
+def receipt(name):
+    try:
+        data = json.loads((RUN / name).read_text())
+        return data if isinstance(data, dict) else {}
+    except (ValueError, OSError):
+        return {}
+
+
+@contextmanager
+def lease_lock():
+    # SteamOS only. Both the Decky process and systemd agent use this stable
+    # inode, separate from the JSON document replaced by each heartbeat.
+    import fcntl
+    with (RUN / "lease.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def valid_lease(data, session, now):
+    stamp = data.get("time")
+    return (bool(session) and data.get("session") == session
+            and type(stamp) in (float, int) and 0 <= now - stamp < LEASE_SECONDS)
+
+
+def same_awake_period(data, now):
+    offset = data.get("sleep_offset")
+    return type(offset) in (float, int) and abs(now - time.monotonic() - offset) <= 0.5

@@ -1,0 +1,1 @@
+"""Control térmico para Decky."""

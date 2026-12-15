@@ -1,0 +1,21 @@
+{
+  "name": "decky-thermal-guardian",
+  "version": "0.1.0",
+  "description": "Adaptive cooling for Steam Deck LCD",
+  "type": "module",
+  "private": true,
+  "author": "Aidem12",
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "build": "rollup -c",
+    "typecheck": "tsc --noEmit",
+    "build-and-package": "pnpm run typecheck && pnpm run build && python tools/package.py"
+  },
+  "dependencies": {"@decky/api": "^1.1.3", "react-icons": "^5.3.0", "tslib": "^2.7.0"},
+  "devDependencies": {
+    "@decky/rollup": "^1.0.2", "@decky/ui": "^4.11.0",
+    "@types/react": "19.1.1", "@types/react-dom": "19.1.1", "@types/react-router": "5.1.20",
+    "@types/webpack": "^5.28.5", "rollup": "^4.53.3", "typescript": "^5.6.2"
+  },
+  "pnpm": {"peerDependencyRules": {"ignoreMissing": ["react", "react-dom"]}}
+}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Independently check the SteamOS fan handover
+
+[Timer]
+Unit=decky-thermal-restore.service
+OnActiveSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s

@@ -1,0 +1,12 @@
+[Unit]
+Description=Return fan ownership to SteamOS after Thermal Guardian
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+UnsetEnvironment=LD_LIBRARY_PATH LD_PRELOAD LD_AUDIT PYTHONHOME PYTHONPATH DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS
+ExecStart=/usr/bin/python3 -IB /run/decky-thermal-guardian/agent.py reconcile
+TimeoutStartSec=30s
+Restart=on-failure
+RestartSec=5s
+UMask=0077
