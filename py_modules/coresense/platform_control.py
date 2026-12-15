@@ -7,11 +7,11 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-RUN = Path("/run/decky-thermal-guardian")
+RUN = Path("/run/coresense")
 NATIVE = "jupiter-fan-control.service"
-GUARD = "decky-thermal-guardian.service"
-RESTORE = "decky-thermal-restore.service"
-TIMER = "decky-thermal-restore.timer"
+GUARD = "coresense-fan.service"
+RESTORE = "coresense-restore.service"
+TIMER = "coresense-restore.timer"
 STOCK = Path("/usr/share/jupiter-fan-control")
 SCRIPT = STOCK / "fancontrol.py"
 PROFILE = STOCK / "jupiter-config.yaml"
@@ -69,15 +69,23 @@ def stock_matches(script_hash=None):
             and (script_hash not in PID_HASH or digest(STOCK / "PID.py") == PID_HASH[script_hash]))
 
 
+NO_LCD = "Se requiere SteamOS en LCD Jupiter, BIOS F7A compatible e interfaz de RPM."
+NO_ROOT = "Faltan permisos de Decky o el supervisor systemd."
+NO_VERSION = "Versión o personalización del controlador de Valve sin soporte."
+# Reasons that will not clear by waiting. Other reasons are retried.
+PERMANENT = (NO_LCD, NO_ROOT, NO_VERSION)
+JOURNAL_UNITS = (GUARD, RESTORE, NATIVE)
+
+
 def available(hw):
     if not hw.lcd_interface():
-        return "Se requiere SteamOS en LCD Jupiter, BIOS F7A compatible e interfaz de RPM."
+        return NO_LCD
     if None in hw.sample().values() or not hw.fault_free() or not hw.native_inputs_ready():
         return "Falta un sensor válido o el ventilador indica un fallo."
     if os.geteuid() != 0 or not Path("/run/systemd/system").is_dir():
-        return "Faltan permisos de Decky o el supervisor systemd."
+        return NO_ROOT
     if not stock_matches():
-        return "Versión o personalización del controlador de Valve sin soporte."
+        return NO_VERSION
     if prop(NATIVE, "ActiveState") != "active" or prop(NATIVE, "SubState") != "running":
         return "Activa el control actualizado del ventilador de SteamOS."
     for unit in (GUARD, RESTORE, TIMER, "fancontrol.service", "thinkfan.service", "coolercontrold.service"):
@@ -88,6 +96,40 @@ def available(hw):
         if result.stdout.strip() not in ("inactive", "failed", "unknown"):
             return "No se pudo determinar el estado de los servicios de ventilación."
     return ""
+
+
+def native_active():
+    """True when SteamOS's own fan service is running again."""
+    return prop(NATIVE, "ActiveState") in ("active", "activating")
+
+
+# The recovery timer checks a healthy session every 15 s; these lines carry no news.
+ROUTINE = ("Starting Return fan ownership", "Finished Return fan ownership",
+           RESTORE + ": Deactivated successfully", RESTORE + ": Consumed")
+
+
+def interesting(lines):
+    return [line for line in lines if not any(mark in line for mark in ROUTINE)]
+
+
+def journal(lines=40):
+    """Recent log lines of the fan services, for the panel, without routine checks."""
+    units = [arg for unit in JOURNAL_UNITS for arg in ("-u", unit)]
+    proc = subprocess.run(["/usr/bin/journalctl", "-b", "--no-pager", "-o", "short", "-n", "400", *units],
+                          env=HOST_ENV, capture_output=True, text=True, timeout=8)
+    text = proc.stdout if proc.returncode == 0 else proc.stderr
+    return [line[:220] for line in interesting(text.splitlines())[-lines:]]
+
+
+def force_restore():
+    """Stop the adaptive service if it is loaded and ask for the recovery unit."""
+    if prop(GUARD, "LoadState") != "loaded":
+        return False
+    try:
+        ctl("stop", "--no-block", GUARD)
+    finally:
+        ctl("start", "--no-block", RESTORE)
+    return True
 
 
 def receipt(name):

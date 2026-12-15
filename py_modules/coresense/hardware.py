@@ -54,6 +54,12 @@ class Hardware:
                 "gpu": number(self.gpu, 1000, 1, 114) if self.gpu else None,
                 "rpm": int(rpm) if rpm is not None else None}
 
+    def tdp(self):
+        """APU power limit set by SteamOS, in whole watts."""
+        gpus = self.groups.get("amdgpu", [])
+        value = number(gpus[0] / "power1_cap", 1_000_000, 1, 100) if len(gpus) == 1 else None
+        return round(value) if value is not None else None
+
     def native_inputs_ready(self):
         # These are also needed by the supported Valve LCD profiles (including SSD cooling).
         for name, leaf, scale, low, high in (

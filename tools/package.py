@@ -6,13 +6,13 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-FOLDER = "decky-thermal-guardian"
+FOLDER = "CoreSense"
 FILES = [
     "package.json", "plugin.json", "main.py", "dist/index.js", "README.md", "LICENSE",
-    "systemd/agent.py", "systemd/decky-thermal-guardian.service",
-    "systemd/decky-thermal-restore.service", "systemd/decky-thermal-restore.timer",
-    *["py_modules/thermal_guardian/" + name + ".py" for name in
-      ("__init__", "hardware", "control", "session", "platform_control")],
+    "systemd/agent.py", "systemd/coresense-fan.service",
+    "systemd/coresense-restore.service", "systemd/coresense-restore.timer",
+    *["py_modules/coresense/" + name + ".py" for name in
+      ("__init__", "hardware", "control", "session", "platform_control", "prefs", "overlay", "games")],
 ]
 
 

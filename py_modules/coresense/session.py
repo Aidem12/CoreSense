@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import stat
 import subprocess
@@ -11,6 +12,19 @@ from .platform_control import (
     GUARD, HOST_ENV, NATIVE, RESTORE, RUN, TIMER, UNITS, available, boot, ctl, lease_lock,
     prop, receipt, same_awake_period, valid_lease,
 )
+
+
+def configured_watchdog(unit_text):
+    """True if the unit sets a finite, non-zero WatchdogSec= in its [Service] section."""
+    section = ""
+    value = None
+    for line in unit_text.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+        elif section == "[Service]" and line.startswith("WatchdogSec="):
+            value = line.split("=", 1)[1].strip()
+    return bool(value) and re.fullmatch(r"[1-9]\d*(ms|s|min)?", value) is not None
 
 
 def private_dir(path):
@@ -52,7 +66,7 @@ class Session:
             dest = UNITS / name
             if dest.is_symlink() or (dest.exists() and dest.read_bytes() != source.read_bytes()):
                 raise RuntimeError("Hay otra definición de la unidad temporal. Revisa la recuperación y reinicia SteamOS.")
-        package = RUN / "thermal_guardian"
+        package = RUN / "coresense"
         private_dir(package)
         for name in ("__init__.py", "control.py", "hardware.py", "platform_control.py"):
             install_runtime_file(Path(__file__).parent / name, package / name)
@@ -64,7 +78,9 @@ class Session:
             if (prop(unit, "LoadState") != "loaded" or prop(unit, "FragmentPath") != str(UNITS / unit)
                     or prop(unit, "DropInPaths") or prop(unit, "NeedDaemonReload") != "no"):
                 raise RuntimeError("systemd no reconoce la unidad de recuperación prevista")
-        if prop(GUARD, "WatchdogUSec") in ("", "0", "infinity"):
+        # systemd reports WatchdogUSec=0 until a service has started, so check the
+        # loaded fragment here and the live value once the agent confirms (tick).
+        if not configured_watchdog((UNITS / GUARD).read_text(encoding="utf8")):
             raise RuntimeError("El watchdog está desactivado")
         if (RESTORE not in prop(TIMER, "Triggers").split()
                 or TIMER not in prop(GUARD, "BindsTo").split()
@@ -121,6 +137,8 @@ class Session:
         now = boot()
         status = receipt("status.json")
         if status.get("session") == self.key and 0 <= now - status["time"] <= 8:
+            if not self.confirmed and prop(GUARD, "WatchdogUSec") in ("", "0", "infinity"):
+                raise RuntimeError("El watchdog del servicio no está activo. Recuperando SteamOS.")
             self.confirmed = True
         elif self.confirmed or now - self.started > 12:
             raise RuntimeError("Se perdió la respuesta del controlador. Recuperando SteamOS.")

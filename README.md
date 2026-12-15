@@ -1,44 +1,76 @@
-# Decky Thermal Guardian
+# CoreSense
 
-Plugin de Decky Loader para monitorizar CPU, GPU y ventilador. Arranca en monitorización en cada sesión. El objetivo inicial es 63 °C, con banda de 60–65 °C y máxima deseada de 70 °C. La carga de trabajo y la temperatura ambiente pueden impedir que se alcance el objetivo.
+Decky Loader plugin for Steam Deck that keeps CPU and GPU temperatures inside a range you choose, and replaces Steam's performance overlay with a horizontal overlay you can configure metric by metric. Everything is done from the Quick Access Menu: no Desktop Mode or terminal needed.
 
-## Compilar e instalar
+The panel is in Spanish.
 
-En Windows, con Node.js 22, pnpm 9 (o Corepack) y Python 3 en el PATH, abre PowerShell y ejecuta
+## Features
 
-```powershell
-cd "C:\Users\josev\OneDrive\Documents\Proyectos_Personales\Faut"
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-and-package.ps1
-```
+### Adaptive fan control (Steam Deck LCD)
 
-En Linux, desde el proyecto, usa `bash build-and-package.sh`. Ambos scripts instalan las dependencias fijadas, comprueban TypeScript, ejecutan Rollup y crean `out/decky-thermal-guardian-v0.1.0.zip`. Para ejecutar los tests con sensores y ventilador simulados, usa `python -m unittest discover -s tests -v` desde la raíz.
+- **Fan curve**: set a minimum and a maximum temperature and the fan speed (%) you want at each of them. The curve has three parts: between the two temperatures the speed follows a straight line; above the maximum and below the minimum the line turns steeper, by an angle you choose (45–85°, 60° by default, as drawn on the panel chart). Above the maximum it climbs faster to 100 %; below the minimum it slows down faster to the fan's floor (about 30 %), and from there SteamOS decides on its own, so the fan can stop at idle. Changes are still rate limited, so the fan never jumps at once. The panel draws the curve and the current point.
+- Changes are smoothed and rate limited (faster up than down) so the fan does not pulse.
+- **Spike filter**: a rise has to last a few seconds (8 by default, adjustable 0–20) before the curve reacts, so opening an app or loading a game does not spin the fan up. Readings from the maximum + 5 °C always count at once.
+- The curve follows the hottest of CPU and GPU.
+- **Per-game profiles**: while a game is running, give it its own curve. It is used only while that game is open; otherwise the global curve applies. Saved profiles can be deleted from the panel.
+- **Notifications**: when a game starts, a toast shows its name and the curve in use (custom or global, with its range); when it closes, it shows that the global curve is back. Only while fan control is on.
+- **The toggle remembers your choice.** If SteamOS takes the fan back (for example when it applies its own settings) or a check fails, CoreSense returns control to SteamOS safely, explains what happened in the panel and re-engages automatically when it can.
+- **Start with the console** (optional): turns fan control on every time Decky starts.
+- Valve's controller keeps the factory curve and can always ask for more cooling, including for the SSD.
 
-Copia el ZIP a la Deck. En modo juego abre **… → Decky → Ajustes → Developer → Install Plugin from ZIP File**. El mismo menú sirve para actualizar después de devolver el control a SteamOS. Como alternativa para una primera instalación en modo escritorio, usa `sudo bash tools/install.sh /ruta/al/ZIP` desde las fuentes. El plugin solicita el permiso root de Decky para gestionar las unidades temporales de systemd.
+### On-screen overlay (Gaming Mode)
 
-## Primera prueba en LCD
+A horizontal bar like Steam's level 2 overlay, drawn by Steam's own `mangoapp`. Each metric can be turned on or off:
 
-1. Deja la Deck en reposo, con las rejillas libres. Activa el control actualizado del ventilador en SteamOS y cierra otros gestores de ventilación. Comprueba en el panel que las dos temperaturas y el tacómetro tienen lecturas plausibles. En reposo, SteamOS puede mostrar 0 RPM.
-2. Guarda las temperaturas y activa **Control automático**. Observa el giro, las RPM y su tendencia. El algoritmo suaviza la temperatura más alta, anticipa subidas y reduce la velocidad gradualmente. Su demanda va de 2200 a 7300 RPM. El controlador de Valve conserva la posibilidad de pedir más refrigeración para cualquier sensor, incluido el SSD.
-3. Pulsa **Devolver el control a SteamOS** antes de probar un juego. Verifica en Konsole que `systemctl is-active jupiter-fan-control.service` devuelve `active`. Si la temperatura sube rápidamente y el ventilador no responde, interrumpe la carga y apaga la consola.
+FPS, 1 % and 0.1 % low FPS, frametime graph, CPU/GPU usage, temperature, power and clock, RAM, VRAM, battery %, remaining battery time, battery power, TDP limit, fan RPM and throttling warning. You can also pick the position and font size.
 
-El control físico está limitado a SteamOS LCD Jupiter con BIOS estándar F7A0106 o posterior, sensores disponibles y archivos de Valve reconocidos. OLED, controladores modificados y versiones desconocidas ofrecen monitorización. Las huellas de las versiones admitidas proceden del [paquete fuente de Valve](https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/jupiter-main/). La validación física en LCD sigue pendiente.
+While it is on, it takes the place of Steam's Performance Overlay level. Turning it off gives back the level Steam had.
 
-## Recuperación
+### Diagnostics in the panel
 
-La instalación y la monitorización solo leen sensores. Al activar el control, el backend valida el código local de Valve y sus dependencias, comprueba el servicio de recuperación en modo de solo lectura y confirma que el temporizador de systemd está activo y esperando. Entonces registra el traspaso en `/run` y solicita el arranque de Guardian. El temporizador revisa el traspaso cada 15 segundos, incluso si el arranque se cancela antes de ejecutar Python y Decky ya se ha cerrado. Se desarma al confirmar la recuperación. Un cambio de más de medio segundo entre el reloj de arranque y el monotónico invalida el permiso tras una suspensión.
+- **Fan log**: the latest entries of the fan services for this boot.
+- **Return control to SteamOS**: emergency button that stops CoreSense and restarts SteamOS's fan control.
 
-Si falta alguna unidad, el temporizador no queda armado o los archivos de Valve no coinciden con una revisión admitida, se mantiene la monitorización. Si hay unidades temporales de una versión anterior, devuelve el control y reinicia la consola antes de activar la nueva versión. Usa el panel para activar el control. La recuperación depende de que el gestor systemd y la interfaz del dispositivo sigan operativos.
+## Install
 
-systemd detiene el servicio original antes de iniciar la instancia adaptativa del controlador de Valve. Esta instancia conserva las entradas y la curva de fábrica y eleva su petición de RPM cuando hace falta. Decky renueva un permiso de siete segundos. Si pierde el permiso, detecta suspensión, pierde sensores o el giro no responde, la instancia termina. Un watchdog de systemd supervisa además el proceso cada doce segundos.
+1. If you had the old **Decky Thermal Guardian** installed, uninstall it from Decky first.
+2. Download `CoreSense-v*.zip` from the [latest release](https://github.com/Aidem12/CoreSense/releases/latest).
+3. In Gaming Mode: **… → Decky → Settings → Developer → Install Plugin from ZIP File**.
 
-Al terminar, systemd ejecuta la devolución al controlador integrado (EC) y una unidad independiente intenta restaurar el servicio original. Si faltan sensores se mantiene el EC y se reintenta. La copia de recuperación vive en `/run` y sigue disponible si Decky se cierra o se desinstala el plugin.
+The plugin asks Decky for root access to manage temporary systemd units and the fan.
 
-Si el panel no responde, ejecuta en la Deck
+## Supported hardware
+
+| | Monitoring | Overlay | Fan control |
+|---|---|---|---|
+| Steam Deck LCD (Jupiter, BIOS F7A0106 or later, recognised Valve fan controller) | Yes | Yes | Yes |
+| Steam Deck OLED | Yes | Yes | No |
+
+If the fan controller files of SteamOS do not match a supported Valve revision, fan control stays off and the panel says why.
+
+## Safety
+
+- Monitoring and the overlay only read sensors.
+- When fan control starts, CoreSense checks Valve's controller and its recovery units, arms an independent systemd timer and only then takes over. The timer checks every 15 seconds and gives the fan back to SteamOS even if Decky stops.
+- Decky renews a 7 second permission. If it lapses, the console sleeps, a sensor disappears or the fan does not spin, the adaptive service stops and SteamOS gets control back. A systemd watchdog also checks the service every 12 seconds.
+- Temporary units live in `/run` and disappear on reboot. Only the fan curves (global and per game) and panel preferences are saved.
+
+If the panel stops responding, restart the console: SteamOS always starts with its own fan control.
+
+## Development
+
+Requirements: Node.js 22, pnpm 9 and Python 3.
 
 ```sh
-sudo systemctl stop decky-thermal-guardian.service
-systemctl is-active jupiter-fan-control.service
-journalctl -b -u decky-thermal-guardian.service -u decky-thermal-restore.service -n 40
+pnpm install --frozen-lockfile
+pnpm run typecheck
+pnpm run build
+python3 tools/package.py              # out/CoreSense-v<version>.zip
+python3 -m unittest discover -s tests  # backend tests with simulated hardware
 ```
 
-Si la recuperación falla, apaga la Deck y vuelve a iniciarla. Las unidades temporales desaparecen al reiniciar. Solo se conservan el objetivo y el límite.
+On Windows, `build-and-package.ps1` runs the same steps.
+
+## License
+
+BSD 3-Clause. See [LICENSE](LICENSE).
