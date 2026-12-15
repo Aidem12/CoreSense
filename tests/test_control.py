@@ -3,20 +3,37 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
-from coresense.control import AdaptiveFloor, DEFAULTS, MAX_RPM, MIN_RPM, settings
+from coresense.control import AdaptiveFloor, DEFAULTS, MAX_RPM, MIN_RPM, middle, settings
 from coresense.platform_control import valid_lease
+
+
+class Plant:
+    """Simple APU model: steady temperature falls with fan speed, 20 s time constant."""
+    def __init__(self, temp, watts):
+        self.temp = temp
+        self.watts = watts
+
+    def steady(self, rpm):
+        return 30 + self.watts * 30 / (8 + rpm / 500)
+
+    def step(self, rpm, dt=1.0):
+        self.temp += (self.steady(rpm) - self.temp) * dt / 20
+        return self.temp
 
 
 class ControlTests(unittest.TestCase):
     def test_settings_and_bad_combinations(self):
-        self.assertEqual(settings({"target": 63, "limit": 70}), DEFAULTS)
-        for target, limit in [(True, 70), (63, 65), (80, 86), (float("nan"), 80)]:
-            with self.assertRaises(ValueError):
-                settings({"target": target, "limit": limit})
+        self.assertEqual(settings({"low": 60, "high": 72}), DEFAULTS)
+        self.assertEqual(middle({"low": 72, "high": 80}), 76)
+        for low, high in [(True, 70), (63, 66), (80, 86), (40, 60), (float("nan"), 80)]:
+            with self.subTest(low=low, high=high), self.assertRaises(ValueError):
+                settings({"low": low, "high": high})
+        with self.assertRaises(ValueError):
+            settings({"target": 63, "limit": 70})  # previous format
 
-    def test_hold_inside_band(self):
+    def test_hold_near_the_middle(self):
         ctl = AdaptiveFloor()
-        result = [ctl.update(63, 65, 3200, DEFAULTS, i) for i in range(8)]
+        result = [ctl.update(65.5, 66.5, 3200, DEFAULTS, i) for i in range(8)]
         self.assertEqual(result, [3200] * 8)
 
     def test_uses_hottest_and_limits_acceleration(self):
@@ -28,14 +45,38 @@ class ControlTests(unittest.TestCase):
             self.assertLessEqual(ctl.update(60, 76, 6000, DEFAULTS, t), MAX_RPM)
         self.assertEqual(ctl.rpm, MAX_RPM)
 
-    def test_slow_quiet_reduction_and_floor(self):
+    def test_below_minimum_slows_down_to_the_floor(self):
         ctl = AdaptiveFloor()
         last = 5000
-        for i in range(60):
+        for i in range(80):
             rpm = ctl.update(50, 50, last, DEFAULTS, i)
             self.assertTrue(0 <= last - rpm <= 180)
             last = rpm
         self.assertEqual(last, MIN_RPM)
+
+    def test_inside_range_but_cool_searches_a_lower_speed(self):
+        ctl = AdaptiveFloor()
+        last = 7300
+        for i in range(30):
+            rpm = ctl.update(62, 63, last, DEFAULTS, i)
+            self.assertTrue(0 <= last - rpm <= 60)  # gentle
+            last = rpm
+        self.assertLess(last, 7300 - 500)
+
+    def test_settles_at_a_lower_speed_that_holds_the_middle(self):
+        # From the Deck report: fan pinned at ~7300 RPM while the game sat inside the range.
+        plant = Plant(temp=60, watts=15)
+        ctl = AdaptiveFloor()
+        rpm = 7300
+        temps = []
+        for t in range(900):
+            temp = plant.step(rpm)
+            rpm = ctl.update(temp, temp - 1, int(rpm), DEFAULTS, t)
+            temps.append(temp)
+        last = temps[-300:]
+        self.assertLess(rpm, 6500)
+        self.assertLess(max(last), DEFAULTS["high"])
+        self.assertLess(abs(sum(last) / len(last) - middle(DEFAULTS)), 2.5)
 
     def test_gap_and_invalid_telemetry(self):
         for bad in (None, -1, float("nan"), 115):

@@ -4,20 +4,30 @@ import os
 import tempfile
 from pathlib import Path
 
-DEFAULTS = {"target": 63, "limit": 70}
+# Temperature range the user wants. The fan aims at the middle of it.
+DEFAULTS = {"low": 60, "high": 72}
+LOW_RANGE = (45, 80)
+HIGH_MAX = 85
+MIN_GAP = 4
 MIN_RPM = 2200
 MAX_RPM = 7300
+HOLD = 1.0          # °C around the middle where the demand is kept as is
 
 
 def settings(data):
     if not isinstance(data, dict) or set(data) != set(DEFAULTS):
-        raise ValueError("Se requieren objetivo y límite")
-    target, limit = data["target"], data["limit"]
-    if type(target) is not int or type(limit) is not int:
+        raise ValueError("Se requieren temperatura mínima y máxima")
+    low, high = data["low"], data["high"]
+    if type(low) is not int or type(high) is not int:
         raise ValueError("Usa grados enteros")
-    if not (50 <= target <= 80 and target + 3 <= limit <= 85):
-        raise ValueError("Objetivo de 50–80 °C y límite al menos 3 °C superior, hasta 85 °C")
-    return {"target": target, "limit": limit}
+    if not (LOW_RANGE[0] <= low <= LOW_RANGE[1] and low + MIN_GAP <= high <= HIGH_MAX):
+        raise ValueError(f"Mínima de {LOW_RANGE[0]}–{LOW_RANGE[1]} °C y máxima al menos "
+                         f"{MIN_GAP} °C superior, hasta {HIGH_MAX} °C")
+    return {"low": low, "high": high}
+
+
+def middle(config):
+    return (config["low"] + config["high"]) / 2
 
 
 def atomic_json(path, data):
@@ -38,7 +48,13 @@ def atomic_json(path, data):
 
 
 class AdaptiveFloor:
-    """RPM demand in addition to Valve's request. Temperatures in °C, time in seconds."""
+    """RPM demand in addition to Valve's request. Temperatures in °C, time in seconds.
+
+    - At or above the maximum: speed up fast.
+    - Above the middle of the range: speed up in proportion to the excess.
+    - Below the middle and not warming: slow down gently, so the fan settles at the
+      lowest speed that still holds the middle. Faster when below the minimum.
+    """
     def __init__(self):
         self.last = None
         self.smooth = None
@@ -65,14 +81,16 @@ class AdaptiveFloor:
         self.smooth += (hot - old) * -math.expm1(-dt / 3)
         self.trend += ((self.smooth - old) / dt - self.trend) * -math.expm1(-dt / 4)
         predicted = max(hot, self.smooth + min(5, max(0, self.trend * 4)))
-        error = predicted - config["target"]
-        # Hold in the target band. Integral action retains the RPM needed at steady load.
+        error = predicted - middle(config)
         change = 0
-        if predicted >= config["limit"]:
+        if predicted >= config["high"]:
             change = 900
-        elif error > 2:
+        elif error > HOLD:
             change = min(650, 65 * error + 40 * max(0, self.trend))
-        elif error < -3:
-            change = -min(180, 28 * -error)
+        elif error < -HOLD and self.trend <= 0.05:
+            if predicted < config["low"]:
+                change = -min(180, 28 * -error)
+            else:
+                change = -min(60, 8 + 12 * -error)
         self.rpm = max(MIN_RPM, min(MAX_RPM, self.rpm + change * dt))
         return round(self.rpm)

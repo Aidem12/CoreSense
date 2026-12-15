@@ -5,7 +5,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaThermometerHalf } from "react-icons/fa";
 
-type Config = { target: number; limit: number };
+type Config = { low: number; high: number };
 type Sample = { cpu: number | null; gpu: number | null; rpm: number | null };
 type Point = Sample & { time: number };
 type OverlayPrefs = { enabled: boolean; position: string; font_size: number; items: Record<string, boolean> };
@@ -43,13 +43,13 @@ const POSITIONS = [
   { data: "bottom-center", label: "Abajo al centro" }, { data: "bottom-right", label: "Abajo a la derecha" },
 ];
 
-function History({ points, limit }: { points: Point[]; limit: number }) {
+function History({ points, range }: { points: Point[]; range: Config }) {
   const end = points.at(-1)?.time ?? 0;
   const recent = points.filter(p => p.time >= end - 90 && p.time <= end);
   const values = recent.flatMap(p => [p.cpu, p.gpu]).filter((v): v is number => v !== null);
   if (!values.length) return <div>Esperando lecturas térmicas…</div>;
-  const top = Math.ceil(Math.max(limit + 2, ...values) / 5) * 5;
-  const bottom = Math.floor(Math.min(limit - 15, ...values) / 5) * 5;
+  const top = Math.ceil(Math.max(range.high + 2, ...values) / 5) * 5;
+  const bottom = Math.floor(Math.min(range.low - 5, ...values) / 5) * 5;
   const y = (v: number) => 5 + (top - v) * 69 / (top - bottom);
   const trace = (key: "cpu" | "gpu") => {
     let previous: number | null = null;
@@ -65,10 +65,12 @@ function History({ points, limit }: { points: Point[]; limit: number }) {
     <svg viewBox="0 0 265 80" width="100%" role="img" aria-label="Temperaturas de CPU y GPU durante los últimos 90 segundos">
       <text x="0" y="12" fill="currentColor" fontSize="10">{top}°</text>
       <text x="0" y="76" fill="currentColor" fontSize="10">{bottom}°</text>
-      <line x1="29" x2="260" y1={y(limit)} y2={y(limit)} stroke="currentColor" opacity=".5" strokeDasharray="3 4" />
+      <rect x="29" width="231" y={y(range.high)} height={y(range.low) - y(range.high)} fill="currentColor" opacity=".08" />
+      <line x1="29" x2="260" y1={y(range.high)} y2={y(range.high)} stroke="currentColor" opacity=".5" strokeDasharray="3 4" />
+      <line x1="29" x2="260" y1={y(range.low)} y2={y(range.low)} stroke="currentColor" opacity=".3" strokeDasharray="3 4" />
       {(["cpu", "gpu"] as const).map(k => <path key={k} d={trace(k)} fill="none" stroke={colors[k]} strokeWidth="2" />)}
     </svg>
-    <div style={{ fontSize: 13 }}><span style={{color: colors.cpu}}>CPU</span> · <span style={{color: colors.gpu}}>GPU</span> · Límite {limit} °C</div>
+    <div style={{ fontSize: 13 }}><span style={{color: colors.cpu}}>CPU</span> · <span style={{color: colors.gpu}}>GPU</span> · Rango {range.low}–{range.high} °C</div>
   </>;
 }
 
@@ -159,8 +161,8 @@ function Panel() {
   </PanelSectionRow></PanelSection>;
   const saved = state.settings;
   const config = draft ?? saved;
-  const unsaved = config.target !== saved.target || config.limit !== saved.limit;
-  const invalid = config.limit < config.target + 3;
+  const unsaved = config.low !== saved.low || config.high !== saved.high;
+  const invalid = config.high < config.low + 4;
   const toggleDisabled = busy || offline || !state.supported || (!state.wanted && unsaved);
 
   async function action(fn: () => Promise<void>) {
@@ -181,7 +183,7 @@ function Panel() {
       const current = previous ?? saved;
       if (current[key] === value) return previous;
       const next = { ...current, [key]: value };
-      return next.target === saved.target && next.limit === saved.limit ? null : next;
+      return next.low === saved.low && next.high === saved.high ? null : next;
     });
     setMessage("");
   }
@@ -201,7 +203,7 @@ function Panel() {
       {offline && <PanelSectionRow>Sin conexión · última lectura</PanelSectionRow>}
     </PanelSection>
     <PanelSection title="Últimos 90 segundos"><PanelSectionRow>
-      <History points={state.history} limit={state.settings.limit} />
+      <History points={state.history} range={state.settings} />
     </PanelSectionRow></PanelSection>
     <PanelSection title="Ventilación">
       <PanelSectionRow><ToggleField label="Control automático" checked={state.wanted} highlightOnFocus
@@ -214,12 +216,13 @@ function Panel() {
       {error && error !== state.error && <PanelSectionRow>{error}</PanelSectionRow>}
     </PanelSection>
     <PanelSection title="Temperaturas">
-      <PanelSectionRow><SliderField label="Objetivo (°C)" min={50} max={80} step={1}
-        value={config.target} showValue disabled={busy} onChange={v => change("target", v)} /></PanelSectionRow>
-      <PanelSectionRow><SliderField label="Máxima deseada (°C)" min={53} max={85} step={1}
-        value={config.limit} showValue disabled={busy} onChange={v => change("limit", v)} /></PanelSectionRow>
-      <PanelSectionRow>{invalid ? "El límite debe superar al objetivo por al menos 3 °C."
-        : `Rango ideal: ${config.target - 3}–${config.target + 2} °C`}</PanelSectionRow>
+      <PanelSectionRow><SliderField label="Mínima (°C)" min={45} max={80} step={1}
+        value={config.low} showValue disabled={busy} onChange={v => change("low", v)} /></PanelSectionRow>
+      <PanelSectionRow><SliderField label="Máxima (°C)" min={50} max={85} step={1}
+        value={config.high} showValue disabled={busy} onChange={v => change("high", v)} /></PanelSectionRow>
+      <PanelSectionRow><div style={{ fontSize: 13 }}>{invalid ? "La máxima debe superar a la mínima por al menos 4 °C."
+        : `El ventilador busca ${(config.low + config.high) / 2} °C con la menor velocidad posible. `
+          + `Bajo ${config.low} °C reduce más rápido; desde ${config.high} °C acelera a fondo.`}</div></PanelSectionRow>
       <PanelSectionRow><ButtonItem layout="below" disabled={!unsaved || busy || invalid || offline}
         onClick={() => action(async () => { await saveSettings(config); setDraft(null); setMessage("Temperaturas guardadas."); })}>
         Guardar temperaturas

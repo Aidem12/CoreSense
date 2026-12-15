@@ -28,8 +28,8 @@ class WatchdogCheckTests(unittest.TestCase):
              patch("coresense.session.receipt", return_value=status), \
              patch("coresense.session.prop", return_value=watchdog) as prop, \
              patch.object(session, "heartbeat"):
-            result = session.tick({"target": 63, "limit": 70})
-            session.tick({"target": 63, "limit": 70})
+            result = session.tick({"low": 60, "high": 72})
+            session.tick({"low": 60, "high": 72})
             self.assertEqual(prop.call_count, 1)  # checked once, at confirmation
         return session, result
 
