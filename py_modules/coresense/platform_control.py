@@ -103,13 +103,22 @@ def native_active():
     return prop(NATIVE, "ActiveState") in ("active", "activating")
 
 
+# The recovery timer checks a healthy session every 15 s; these lines carry no news.
+ROUTINE = ("Starting Return fan ownership", "Finished Return fan ownership",
+           RESTORE + ": Deactivated successfully", RESTORE + ": Consumed")
+
+
+def interesting(lines):
+    return [line for line in lines if not any(mark in line for mark in ROUTINE)]
+
+
 def journal(lines=40):
-    """Recent log lines of the fan services, for the panel."""
+    """Recent log lines of the fan services, for the panel, without routine checks."""
     units = [arg for unit in JOURNAL_UNITS for arg in ("-u", unit)]
-    proc = subprocess.run(["/usr/bin/journalctl", "-b", "--no-pager", "-o", "short", "-n", str(lines), *units],
+    proc = subprocess.run(["/usr/bin/journalctl", "-b", "--no-pager", "-o", "short", "-n", "400", *units],
                           env=HOST_ENV, capture_output=True, text=True, timeout=8)
     text = proc.stdout if proc.returncode == 0 else proc.stderr
-    return [line[:220] for line in text.splitlines()[-lines:]]
+    return [line[:220] for line in interesting(text.splitlines())[-lines:]]
 
 
 def force_restore():

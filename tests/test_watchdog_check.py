@@ -33,6 +33,17 @@ class WatchdogCheckTests(unittest.TestCase):
             self.assertEqual(prop.call_count, 1)  # checked once, at confirmation
         return session, result
 
+    def test_log_hides_routine_recovery_checks(self):
+        from coresense.platform_control import interesting
+        lines = [
+            "Dec 14 21:18:25 steamdeck systemd[1]: Starting Return fan ownership to SteamOS after CoreSense...",
+            "Dec 14 21:18:25 steamdeck systemd[1]: coresense-restore.service: Deactivated successfully.",
+            "Dec 14 21:18:25 steamdeck systemd[1]: Finished Return fan ownership to SteamOS after CoreSense.",
+            "Dec 14 21:18:30 steamdeck python3[9]: RuntimeError: Sesión terminada",
+            "Dec 14 21:18:31 steamdeck systemd[1]: Started Jupiter fan control.",
+        ]
+        self.assertEqual(interesting(lines), lines[3:])
+
     def test_live_watchdog_is_checked_once_the_agent_answers(self):
         session, result = self.tick("12s")
         self.assertTrue(session.confirmed)
