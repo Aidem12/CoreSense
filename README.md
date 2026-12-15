@@ -8,7 +8,8 @@ The panel is in Spanish.
 
 ### Adaptive fan control (Steam Deck LCD)
 
-- Set a **minimum** and a **maximum** temperature. The fan aims at the middle of that range with the lowest speed that holds it: above the middle it speeds up in proportion, at the maximum it goes full speed, and below the middle it slows down gently until it finds the quietest speed. Rising temperatures are anticipated.
+- **Fan curve**: set a minimum and a maximum temperature and the fan speed (%) you want at each of them. Between them the speed follows a straight line; only past the maximum does it climb to 100 % (within 5 °C). Below the minimum SteamOS decides on its own, so the fan can stop at idle. The panel draws the curve and the current point.
+- Changes are smoothed and rate limited (faster up than down) so the fan does not pulse.
 - **The toggle remembers your choice.** If SteamOS takes the fan back (for example when it applies its own settings) or a check fails, CoreSense returns control to SteamOS safely, explains what happened in the panel and re-engages automatically when it can.
 - **Start with the console** (optional): turns fan control on every time Decky starts.
 - Valve's controller keeps the factory curve and can always ask for more cooling, including for the SSD.
@@ -48,7 +49,7 @@ If the fan controller files of SteamOS do not match a supported Valve revision, 
 - Monitoring and the overlay only read sensors.
 - When fan control starts, CoreSense checks Valve's controller and its recovery units, arms an independent systemd timer and only then takes over. The timer checks every 15 seconds and gives the fan back to SteamOS even if Decky stops.
 - Decky renews a 7 second permission. If it lapses, the console sleeps, a sensor disappears or the fan does not spin, the adaptive service stops and SteamOS gets control back. A systemd watchdog also checks the service every 12 seconds.
-- Temporary units live in `/run` and disappear on reboot. Only the temperature range and panel preferences are saved.
+- Temporary units live in `/run` and disappear on reboot. Only the fan curve and panel preferences are saved.
 
 If the panel stops responding, restart the console: SteamOS always starts with its own fan control.
 

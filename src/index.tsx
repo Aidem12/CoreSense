@@ -5,7 +5,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaThermometerHalf } from "react-icons/fa";
 
-type Config = { low: number; high: number };
+type Config = { low: number; high: number; min_speed: number; max_speed: number };
 type Sample = { cpu: number | null; gpu: number | null; rpm: number | null };
 type Point = Sample & { time: number };
 type OverlayPrefs = { enabled: boolean; position: string; font_size: number; items: Record<string, boolean> };
@@ -14,7 +14,7 @@ type State = {
   model: string; settings: Config; sample: Sample; history: Point[];
   wanted: boolean; enabled: boolean; active: boolean; supported: boolean;
   reason: string; error: string; last_stop: string; retry_in: number;
-  floor: number | null; tdp: number | null;
+  floor: number | null; command: number | null; tdp: number | null;
   prefs: Prefs; overlay_found: boolean; overlay_active: boolean;
 };
 const getState = callable<[], State>("get_state");
@@ -25,6 +25,36 @@ const recover = callable<[], boolean>("recover");
 const getLog = callable<[], string[]>("get_log");
 const temperature = (value: number | null) => value == null ? "—" : `${value.toFixed(1)} °C`;
 const colors = { cpu: "#67ccff", gpu: "#ffc875" };
+const MAX_RPM = 7300;
+const OVERSHOOT = 5;
+const sameConfig = (a: Config, b: Config) =>
+  a.low === b.low && a.high === b.high && a.min_speed === b.min_speed && a.max_speed === b.max_speed;
+
+function CurveChart({ config, temp, rpm }: { config: Config; temp: number | null; rpm: number | null }) {
+  const left = config.low - 10;
+  const right = config.high + OVERSHOOT + 3;
+  const x = (t: number) => 26 + (Math.min(right, Math.max(left, t)) - left) * 234 / (right - left);
+  const y = (percent: number) => 6 + (100 - percent) * 64 / 100;
+  const line = [[config.low, config.min_speed], [config.high, config.max_speed],
+    [config.high + OVERSHOOT, 100], [right, 100]].map(([t, p], i) => `${i ? "L" : "M"}${x(t)},${y(p)}`).join(" ");
+  const percent = rpm == null ? null : Math.min(100, rpm * 100 / MAX_RPM);
+  return <>
+    <svg viewBox="0 0 265 86" width="100%" role="img" aria-label="Curva del ventilador: velocidad según temperatura">
+      <text x="0" y="10" fill="currentColor" fontSize="9">100%</text>
+      <text x="0" y="72" fill="currentColor" fontSize="9">0%</text>
+      <rect x={x(left)} y={y(100)} width={x(config.low) - x(left)} height={y(0) - y(100)} fill="currentColor" opacity=".07" />
+      <text x={x(left) + 3} y="42" fill="currentColor" fontSize="8" opacity=".7">SteamOS</text>
+      <line x1={x(left)} x2={x(right)} y1={y(0)} y2={y(0)} stroke="currentColor" opacity=".3" />
+      <path d={line} fill="none" stroke="#7bd88f" strokeWidth="2" />
+      {[config.low, config.high].map(t => <g key={t}>
+        <line x1={x(t)} x2={x(t)} y1={y(100)} y2={y(0)} stroke="currentColor" opacity=".3" strokeDasharray="2 3" />
+        <text x={x(t)} y="83" fill="currentColor" fontSize="9" textAnchor="middle">{t}°</text>
+      </g>)}
+      {temp != null && percent != null && <circle cx={x(temp)} cy={y(percent)} r="3.5" fill="#fff" />}
+    </svg>
+    <div style={{ fontSize: 12, opacity: .8 }}>Punto blanco: temperatura y velocidad actuales.</div>
+  </>;
+}
 
 const METRICS: [string, string][] = [
   ["fps", "FPS"], ["fps_graph", "Gráfica de frametime"],
@@ -75,7 +105,9 @@ function History({ points, range }: { points: Point[]; range: Config }) {
 }
 
 function controlStatus(state: State) {
-  if (state.active) return `Activo · demanda ${state.floor ?? "—"} RPM`;
+  if (state.active) return state.floor
+    ? `Activo · curva ${state.floor} RPM (${Math.round(state.floor * 100 / MAX_RPM)} %)`
+    : `Activo · bajo ${state.settings.low} °C decide SteamOS`;
   if (state.enabled) return "Iniciando control…";
   if (!state.wanted) return "SteamOS controla el ventilador";
   if (!state.supported) return state.reason;
@@ -161,8 +193,8 @@ function Panel() {
   </PanelSectionRow></PanelSection>;
   const saved = state.settings;
   const config = draft ?? saved;
-  const unsaved = config.low !== saved.low || config.high !== saved.high;
-  const invalid = config.high < config.low + 4;
+  const unsaved = !sameConfig(config, saved);
+  const invalid = config.high < config.low + 4 || config.max_speed < config.min_speed;
   const toggleDisabled = busy || offline || !state.supported || (!state.wanted && unsaved);
 
   async function action(fn: () => Promise<void>) {
@@ -183,7 +215,7 @@ function Panel() {
       const current = previous ?? saved;
       if (current[key] === value) return previous;
       const next = { ...current, [key]: value };
-      return next.low === saved.low && next.high === saved.high ? null : next;
+      return sameConfig(next, saved) ? null : next;
     });
     setMessage("");
   }
@@ -211,21 +243,30 @@ function Panel() {
       <PanelSectionRow><ToggleField label="Activar al iniciar la consola" checked={prefs.auto_start}
         disabled={!state.supported} onChange={auto_start => void updatePrefs({ ...prefs, auto_start })} /></PanelSectionRow>
       {state.last_stop && <PanelSectionRow><div style={{ fontSize: 13 }}>{state.last_stop}</div></PanelSectionRow>}
-      {!state.wanted && unsaved && <PanelSectionRow>Guarda las temperaturas antes de activar el control.</PanelSectionRow>}
+      {!state.wanted && unsaved && <PanelSectionRow>Guarda la curva antes de activar el control.</PanelSectionRow>}
       {state.error && <PanelSectionRow>{state.error}</PanelSectionRow>}
       {error && error !== state.error && <PanelSectionRow>{error}</PanelSectionRow>}
     </PanelSection>
-    <PanelSection title="Temperaturas">
-      <PanelSectionRow><SliderField label="Mínima (°C)" min={45} max={80} step={1}
+    <PanelSection title="Curva del ventilador">
+      <PanelSectionRow><CurveChart config={config} rpm={state.sample.rpm}
+        temp={state.sample.cpu == null && state.sample.gpu == null ? null
+          : Math.max(state.sample.cpu ?? 0, state.sample.gpu ?? 0)} /></PanelSectionRow>
+      <PanelSectionRow><SliderField label="Temperatura mínima (°C)" min={45} max={80} step={1}
         value={config.low} showValue disabled={busy} onChange={v => change("low", v)} /></PanelSectionRow>
-      <PanelSectionRow><SliderField label="Máxima (°C)" min={50} max={85} step={1}
+      <PanelSectionRow><SliderField label="Temperatura máxima (°C)" min={50} max={85} step={1}
         value={config.high} showValue disabled={busy} onChange={v => change("high", v)} /></PanelSectionRow>
-      <PanelSectionRow><div style={{ fontSize: 13 }}>{invalid ? "La máxima debe superar a la mínima por al menos 4 °C."
-        : `El ventilador busca ${(config.low + config.high) / 2} °C con la menor velocidad posible. `
-          + `Bajo ${config.low} °C reduce más rápido; desde ${config.high} °C acelera a fondo.`}</div></PanelSectionRow>
+      <PanelSectionRow><SliderField label="Velocidad en la mínima (%)" min={30} max={90} step={5}
+        value={config.min_speed} showValue disabled={busy} onChange={v => change("min_speed", v)} /></PanelSectionRow>
+      <PanelSectionRow><SliderField label="Velocidad en la máxima (%)" min={30} max={100} step={5}
+        value={config.max_speed} showValue disabled={busy} onChange={v => change("max_speed", v)} /></PanelSectionRow>
+      <PanelSectionRow><div style={{ fontSize: 13 }}>{invalid
+        ? "La temperatura máxima debe superar a la mínima por al menos 4 °C, y la velocidad máxima no puede ser menor que la mínima."
+        : `Bajo ${config.low} °C decide SteamOS (puede apagar el ventilador). `
+          + `De ${config.low} a ${config.high} °C sube de ${config.min_speed} % a ${config.max_speed} %. `
+          + `Solo al pasar de ${config.high} °C llega al 100 % (a ${config.high + OVERSHOOT} °C).`}</div></PanelSectionRow>
       <PanelSectionRow><ButtonItem layout="below" disabled={!unsaved || busy || invalid || offline}
-        onClick={() => action(async () => { await saveSettings(config); setDraft(null); setMessage("Temperaturas guardadas."); })}>
-        Guardar temperaturas
+        onClick={() => action(async () => { await saveSettings(config); setDraft(null); setMessage("Curva guardada."); })}>
+        Guardar curva
       </ButtonItem></PanelSectionRow>
       {message && <PanelSectionRow>{message}</PanelSectionRow>}
     </PanelSection>

@@ -12,7 +12,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from coresense.control import AdaptiveFloor, MAX_RPM, MIN_RPM, atomic_json, settings
+from coresense.control import FanCurve, MAX_RPM, MIN_RPM, atomic_json, settings
 from coresense.hardware import Hardware
 from coresense.platform_control import (
     GUARD, NATIVE, PID_HASH, PROFILE, RUN, SCRIPT, STOCK, SUPPORTED, TIMER, boot, ctl,
@@ -123,7 +123,7 @@ def run():
             or prop(NATIVE, "ActiveState") != "inactive"):
         raise RuntimeError("El dispositivo perdió las condiciones de activación")
     valve, profile = load_valve()
-    demand = AdaptiveFloor()
+    demand = FanCurve()
     native_set = valve.Fan.set_speed
     target = hw.fan / "fan1_target"
     identity = target.stat()
@@ -146,7 +146,8 @@ def run():
         sample = hw.sample()
         floor = demand.update(sample["cpu"], sample["gpu"], sample["rpm"],
                               settings(lease["settings"]), now)
-        if sample["rpm"] < max(1000, last_command * 0.55):
+        # A stopped fan is expected after Valve's own idle request (below MIN_RPM).
+        if last_command >= MIN_RPM and sample["rpm"] < max(1000, last_command * 0.55):
             if stalled_since is None:
                 stalled_since = now
             if now - stalled_since >= 6:
@@ -168,7 +169,8 @@ def run():
             finally:
                 del valve.open
             command = int(pending.getvalue())
-        if not MIN_RPM <= command <= MAX_RPM:
+        # floor 0: below the user's range Valve decides alone, including its idle stop.
+        if not (MIN_RPM if floor else 0) <= command <= MAX_RPM:
             raise RuntimeError("Demanda de Valve fuera del rango de control")
         payload = str(command).encode("ascii")
         with lease_lock():

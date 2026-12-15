@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py_modules"))
+from coresense.control import DEFAULTS
 from coresense.session import Session, configured_watchdog
 
 
@@ -28,8 +29,8 @@ class WatchdogCheckTests(unittest.TestCase):
              patch("coresense.session.receipt", return_value=status), \
              patch("coresense.session.prop", return_value=watchdog) as prop, \
              patch.object(session, "heartbeat"):
-            result = session.tick({"low": 60, "high": 72})
-            session.tick({"low": 60, "high": 72})
+            result = session.tick(dict(DEFAULTS))
+            session.tick(dict(DEFAULTS))
             self.assertEqual(prop.call_count, 1)  # checked once, at confirmation
         return session, result
 

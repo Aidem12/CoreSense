@@ -14,7 +14,7 @@ if _PY_MODULES not in sys.path:
     sys.path.insert(0, _PY_MODULES)
 
 from coresense import prefs as preferences
-from coresense.control import DEFAULTS, atomic_json, settings
+from coresense.control import DEFAULTS, atomic_json, saved_settings, settings
 from coresense.hardware import Hardware
 from coresense.overlay import Overlay
 from coresense.platform_control import PERMANENT, available, force_restore, journal, native_active
@@ -35,7 +35,7 @@ class Plugin:
         self.file = folder / "settings.json"
         self.prefs_file = folder / "preferences.json"
         try:
-            self.config = settings(json.loads(self.file.read_text()))
+            self.config = saved_settings(json.loads(self.file.read_text()))
         except (ValueError, OSError):
             self.config = DEFAULTS.copy()
         self.prefs = preferences.load(self.prefs_file)
@@ -151,7 +151,8 @@ class Plugin:
                     "supported": self.reason not in PERMANENT,
                     "reason": self.reason, "error": self.error, "last_stop": self.last_stop,
                     "retry_in": max(0, round(self.retry_at - now)) if waiting else 0,
-                    "floor": self.status.get("floor"), "tdp": self.hw.tdp(),
+                    "floor": self.status.get("floor"), "command": self.status.get("command"),
+                    "tdp": self.hw.tdp(),
                     "prefs": self.prefs, "overlay_found": self.overlay_found,
                     "overlay_active": self.overlay.active}
 

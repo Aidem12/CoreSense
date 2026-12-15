@@ -9,9 +9,13 @@ Versión 0.2.0 (antes «Decky Thermal Guardian» 0.1.0).
 - Overlay mediante el mangoapp de Steam: se localiza `MANGOHUD_CONFIGFILE` en `/proc/<pid>/environ`, se escribe en el mismo inodo y se guarda el último nivel de Steam en `steam-overlay.conf` para restaurarlo.
 - El TDP se muestra como `custom_text` y solo se reescribe al cambiar.
 
-- Ajuste por rango mínimo–máximo (antes objetivo/límite con banda objetivo −3/+2). El ventilador busca el centro y baja despacio cuando sobra, para no quedarse al máximo dentro del rango (visto en la Deck: 7300 RPM a 60 °C). Los ajustes antiguos vuelven a los valores por defecto (60–72 °C).
+- (Sustituido) Ajuste por rango mínimo–máximo (antes objetivo/límite con banda objetivo −3/+2). El ventilador busca el centro y baja despacio cuando sobra, para no quedarse al máximo dentro del rango (visto en la Deck: 7300 RPM a 60 °C). Los ajustes antiguos vuelven a los valores por defecto (60–72 °C).
+
+- Curva tipo Fantastic (rango 60–75 °C, 30 % → 80 %, 100 % a máxima +5 °C). Bajo la mínima −3 °C la demanda es 0 y manda Valve, que escribe 0 por debajo de 55 °C (ventilador parado). El agente acepta entonces 0–7300 y no vigila el giro si la última orden fue < 2200. Subida 500 RPM/s (1200 a partir de la máxima), bajada 150 RPM/s con margen de 100 RPM.
 
 ## Pendiente de validar en una LCD real
+
+- Que bajo la mínima el ventilador pueda pararse sin que el agente lo tome como fallo de giro.
 
 - Que en un juego el ventilador baje hasta la velocidad mínima que sostiene el centro del rango.
 
