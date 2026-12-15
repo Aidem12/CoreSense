@@ -5,7 +5,9 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaThermometerHalf } from "react-icons/fa";
 
-type Config = { low: number; high: number; min_speed: number; max_speed: number };
+type Config = {
+  low: number; high: number; min_speed: number; max_speed: number; sensor: string; spike: number;
+};
 type Sample = { cpu: number | null; gpu: number | null; rpm: number | null };
 type Point = Sample & { time: number };
 type OverlayPrefs = { enabled: boolean; position: string; font_size: number; items: Record<string, boolean> };
@@ -28,7 +30,16 @@ const colors = { cpu: "#67ccff", gpu: "#ffc875" };
 const MAX_RPM = 7300;
 const OVERSHOOT = 5;
 const sameConfig = (a: Config, b: Config) =>
-  a.low === b.low && a.high === b.high && a.min_speed === b.min_speed && a.max_speed === b.max_speed;
+  (Object.keys(a) as (keyof Config)[]).every(key => a[key] === b[key]);
+const SENSOR_OPTIONS = [
+  { data: "max", label: "El más caliente (recomendado)" }, { data: "cpu", label: "CPU" },
+  { data: "gpu", label: "GPU" }, { data: "avg", label: "Promedio CPU/GPU" },
+];
+function drivingTemp(sample: Sample, sensor: string) {
+  const { cpu, gpu } = sample;
+  if (cpu == null || gpu == null) return cpu ?? gpu;
+  return sensor === "cpu" ? cpu : sensor === "gpu" ? gpu : sensor === "avg" ? (cpu + gpu) / 2 : Math.max(cpu, gpu);
+}
 
 function CurveChart({ config, temp, rpm }: { config: Config; temp: number | null; rpm: number | null }) {
   const left = config.low - 10;
@@ -210,7 +221,7 @@ function Panel() {
       if (mounted.current) setBusy(false);
     }
   }
-  function change(key: keyof Config, value: number) {
+  function change<K extends keyof Config>(key: K, value: Config[K]) {
     setDraft(previous => {
       const current = previous ?? saved;
       if (current[key] === value) return previous;
@@ -249,8 +260,9 @@ function Panel() {
     </PanelSection>
     <PanelSection title="Curva del ventilador">
       <PanelSectionRow><CurveChart config={config} rpm={state.sample.rpm}
-        temp={state.sample.cpu == null && state.sample.gpu == null ? null
-          : Math.max(state.sample.cpu ?? 0, state.sample.gpu ?? 0)} /></PanelSectionRow>
+        temp={drivingTemp(state.sample, config.sensor)} /></PanelSectionRow>
+      <PanelSectionRow><DropdownItem label="Temperatura que guía el ventilador" rgOptions={SENSOR_OPTIONS}
+        selectedOption={config.sensor} disabled={busy} onChange={option => change("sensor", option.data as string)} /></PanelSectionRow>
       <PanelSectionRow><SliderField label="Temperatura mínima (°C)" min={45} max={80} step={1}
         value={config.low} showValue disabled={busy} onChange={v => change("low", v)} /></PanelSectionRow>
       <PanelSectionRow><SliderField label="Temperatura máxima (°C)" min={50} max={85} step={1}
@@ -259,6 +271,9 @@ function Panel() {
         value={config.min_speed} showValue disabled={busy} onChange={v => change("min_speed", v)} /></PanelSectionRow>
       <PanelSectionRow><SliderField label="Velocidad en la máxima (%)" min={30} max={100} step={5}
         value={config.max_speed} showValue disabled={busy} onChange={v => change("max_speed", v)} /></PanelSectionRow>
+      <PanelSectionRow><SliderField label="Ignorar picos de hasta (s)" min={0} max={20} step={1}
+        value={config.spike} showValue disabled={busy} onChange={v => change("spike", v)}
+        description="Una subida debe durar este tiempo para acelerar el ventilador (abrir una app, cargar un juego). 0 = sin filtro. Pasado el punto de 100 % responde al instante." /></PanelSectionRow>
       <PanelSectionRow><div style={{ fontSize: 13 }}>{invalid
         ? "La temperatura máxima debe superar a la mínima por al menos 4 °C, y la velocidad máxima no puede ser menor que la mínima."
         : `Bajo ${config.low} °C decide SteamOS (puede apagar el ventilador). `

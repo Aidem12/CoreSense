@@ -9,7 +9,7 @@ from coresense.control import (
 from coresense.platform_control import valid_lease
 
 # The range used on the Deck report: 60–75 °C.
-DECK = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80}
+DECK = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80, "sensor": "max", "spike": 8}
 
 
 class Plant:
@@ -42,7 +42,8 @@ class SettingsTests(unittest.TestCase):
     def test_validation(self):
         self.assertEqual(settings(dict(DEFAULTS)), DEFAULTS)
         for patch in ({"low": 40}, {"high": 62}, {"high": 86}, {"min_speed": 20}, {"max_speed": 25},
-                      {"max_speed": 101}, {"low": True}, {"min_speed": 50.5}):
+                      {"max_speed": 101}, {"low": True}, {"min_speed": 50.5}, {"sensor": "ssd"},
+                      {"spike": 21}, {"spike": -1}, {"spike": "8"}):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 settings({**DEFAULTS, **patch})
 
@@ -50,6 +51,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(saved_settings({"low": 64, "high": 74}),
                          {**DEFAULTS, "low": 64, "high": 74})
         self.assertEqual(saved_settings({"target": 63, "limit": 70}), DEFAULTS)
+        four = {"low": 62, "high": 76, "min_speed": 35, "max_speed": 85}
+        self.assertEqual(saved_settings(four), {**DEFAULTS, **four})
         self.assertEqual(saved_settings("broken"), DEFAULTS)
 
 
@@ -70,15 +73,17 @@ class CurveTests(unittest.TestCase):
     def test_below_the_range_valve_decides_with_hysteresis(self):
         ctl = FanCurve()
         self.assertEqual(ctl.update(45, 48, 0, DECK, 0), 0)
-        for t in range(1, 6):
+        for t in range(1, 6):  # still inside the spike filter: Valve keeps deciding
+            self.assertEqual(ctl.update(62, 62, 2500, DECK, t), 0)
+        for t in range(6, 15):
             rpm = ctl.update(62, 62, 2500, DECK, t)
         self.assertGreaterEqual(rpm, MIN_RPM)
         # Back just under the minimum: keeps the curve (no on/off pulsing) ...
-        for t in range(6, 30):
+        for t in range(15, 40):
             rpm = ctl.update(58.5, 58.5, 2500, DECK, t)
         self.assertGreaterEqual(rpm, MIN_RPM)
         # ... and releases once clearly below it.
-        for t in range(30, 60):
+        for t in range(40, 70):
             rpm = ctl.update(50, 50, 2500, DECK, t)
         self.assertEqual(rpm, 0)
 
@@ -94,6 +99,37 @@ class CurveTests(unittest.TestCase):
         steady = FanCurve()
         values = [steady.update(67 + (t % 2) * 0.6, 67, 4000, DECK, t) for t in range(60)]
         self.assertLessEqual(max(values[20:]) - min(values[20:]), 300)  # no pulsing on noise
+
+    def test_brief_spike_is_ignored(self):
+        # Deck report: opening Chrome took the CPU to 70 °C for a few seconds.
+        ctl = FanCurve()
+        values = [ctl.update(t_cpu, 52, 2400, DECK, t)
+                  for t, t_cpu in enumerate([62] * 10 + [70] * 5 + [62] * 10)]
+        self.assertLessEqual(max(values), min(values) + DOWN_RATE)
+        unfiltered = FanCurve()
+        no_filter = {**DECK, "spike": 0}
+        raw = [unfiltered.update(t_cpu, 52, 2400, no_filter, t)
+               for t, t_cpu in enumerate([62] * 10 + [70] * 5 + [62] * 10)]
+        self.assertGreater(max(raw), max(values) + 500)
+
+    def test_sustained_rise_counts_after_the_filter(self):
+        ctl = FanCurve()
+        values = [ctl.update(70, 60, 2400, DECK, t) for t in range(30)]
+        self.assertGreater(values[-1], curve_rpm(69, DECK))
+
+    def test_past_the_full_speed_point_counts_at_once(self):
+        ctl = FanCurve()
+        ctl.update(62, 60, 2400, DECK, 0)
+        self.assertGreater(ctl.update(82, 60, 2400, DECK, 1), 2400 + 500)
+
+    def test_sensor_choice(self):
+        for sensor, expected in (("max", 70), ("cpu", 70), ("gpu", 64), ("avg", 67)):
+            ctl = FanCurve()
+            config = {**DECK, "sensor": sensor, "spike": 0}
+            for t in range(60):
+                rpm = ctl.update(70, 64, 2400, config, t)
+            with self.subTest(sensor=sensor):
+                self.assertAlmostEqual(rpm, curve_rpm(expected, config), delta=60)
 
     def test_settles_on_the_curve_without_oscillating(self):
         temps, rpm = settle(DECK, watts=15)

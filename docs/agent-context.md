@@ -13,7 +13,11 @@ Versión 0.2.0 (antes «Decky Thermal Guardian» 0.1.0).
 
 - Curva tipo Fantastic (rango 60–75 °C, 30 % → 80 %, 100 % a máxima +5 °C). Bajo la mínima −3 °C la demanda es 0 y manda Valve, que escribe 0 por debajo de 55 °C (ventilador parado). El agente acepta entonces 0–7300 y no vigila el giro si la última orden fue < 2200. Subida 500 RPM/s (1200 a partir de la máxima), bajada 150 RPM/s con margen de 100 RPM.
 
+- Filtro de picos: se usa la lectura mínima de los últimos `spike` s (8 por defecto), salvo a partir de máxima +5 °C. Sensor configurable (máx, CPU, GPU, promedio). La curva de Valve sigue debajo y reacciona a los picos y por encima de 55 °C (2000 RPM a 55 °C; mínimo de 2000 RPM mientras carga).
+
 ## Pendiente de validar en una LCD real
+
+- Que abrir Chrome o cargar un juego ya no acelere el ventilador de CoreSense.
 
 - Que bajo la mínima el ventilador pueda pararse sin que el agente lo tome como fallo de giro.
 

@@ -10,6 +10,8 @@ The panel is in Spanish.
 
 - **Fan curve**: set a minimum and a maximum temperature and the fan speed (%) you want at each of them. Between them the speed follows a straight line; only past the maximum does it climb to 100 % (within 5 °C). Below the minimum SteamOS decides on its own, so the fan can stop at idle. The panel draws the curve and the current point.
 - Changes are smoothed and rate limited (faster up than down) so the fan does not pulse.
+- **Spike filter**: a rise has to last a few seconds (8 by default, adjustable 0–20) before the curve reacts, so opening an app or loading a game does not spin the fan up. Readings past the 100 % point always count at once.
+- **Driving temperature**: the hottest of CPU and GPU (default), CPU, GPU or their average.
 - **The toggle remembers your choice.** If SteamOS takes the fan back (for example when it applies its own settings) or a check fails, CoreSense returns control to SteamOS safely, explains what happened in the panel and re-engages automatically when it can.
 - **Start with the console** (optional): turns fan control on every time Decky starts.
 - Valve's controller keeps the factory curve and can always ask for more cooling, including for the SSD.
