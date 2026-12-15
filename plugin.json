@@ -1,7 +1,7 @@
 {
-  "name": "Decky Thermal Guardian",
+  "name": "CoreSense",
   "author": "Aidem12",
   "flags": ["root"],
   "api_version": 1,
-  "publish": {"tags": ["thermal", "fan"], "description": "Monitor de temperaturas y control adaptable para Steam Deck LCD."}
+  "publish": {"tags": ["thermal", "fan", "overlay"], "description": "Adaptive fan control and a configurable on-screen performance overlay for Steam Deck."}
 }

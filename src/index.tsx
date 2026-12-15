@@ -1,20 +1,47 @@
 import { callable, definePlugin } from "@decky/api";
-import { ButtonItem, PanelSection, PanelSectionRow, SliderField, ToggleField, staticClasses } from "@decky/ui";
+import {
+  ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField, staticClasses,
+} from "@decky/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaThermometerHalf } from "react-icons/fa";
 
 type Config = { target: number; limit: number };
 type Sample = { cpu: number | null; gpu: number | null; rpm: number | null };
 type Point = Sample & { time: number };
+type OverlayPrefs = { enabled: boolean; position: string; font_size: number; items: Record<string, boolean> };
+type Prefs = { auto_start: boolean; overlay: OverlayPrefs };
 type State = {
   model: string; settings: Config; sample: Sample; history: Point[];
-  enabled: boolean; active: boolean; reason: string; error: string; floor: number | null;
+  wanted: boolean; enabled: boolean; active: boolean; supported: boolean;
+  reason: string; error: string; last_stop: string; retry_in: number;
+  floor: number | null; tdp: number | null;
+  prefs: Prefs; overlay_found: boolean; overlay_active: boolean;
 };
 const getState = callable<[], State>("get_state");
 const saveSettings = callable<[Config], Config>("save_settings");
+const savePreferences = callable<[Prefs], Prefs>("save_preferences");
 const setEnabled = callable<[boolean], void>("set_enabled");
+const recover = callable<[], boolean>("recover");
+const getLog = callable<[], string[]>("get_log");
 const temperature = (value: number | null) => value == null ? "—" : `${value.toFixed(1)} °C`;
 const colors = { cpu: "#67ccff", gpu: "#ffc875" };
+
+const METRICS: [string, string][] = [
+  ["fps", "FPS"], ["fps_graph", "Gráfica de frametime"],
+  ["cpu_load", "Uso de CPU"], ["cpu_temp", "Temperatura de CPU"], ["cpu_power", "Energía de CPU"],
+  ["cpu_clock", "Frecuencia de CPU"],
+  ["gpu_load", "Uso de GPU"], ["gpu_temp", "Temperatura de GPU"], ["gpu_power", "Energía de GPU"],
+  ["gpu_clock", "Frecuencia de GPU"],
+  ["ram", "RAM"], ["vram", "VRAM"],
+  ["battery", "Batería (%)"], ["battery_time", "Tiempo de batería restante"],
+  ["battery_power", "Consumo de batería (W)"],
+  ["tdp", "Límite TDP"], ["fan", "Ventilador (RPM)"], ["throttling", "Aviso de throttling"],
+];
+const POSITIONS = [
+  { data: "top-left", label: "Arriba (barra completa)" }, { data: "top-center", label: "Arriba al centro" },
+  { data: "top-right", label: "Arriba a la derecha" }, { data: "bottom-left", label: "Abajo (barra completa)" },
+  { data: "bottom-center", label: "Abajo al centro" }, { data: "bottom-right", label: "Abajo a la derecha" },
+];
 
 function History({ points, limit }: { points: Point[]; limit: number }) {
   const end = points.at(-1)?.time ?? 0;
@@ -45,13 +72,56 @@ function History({ points, limit }: { points: Point[]; limit: number }) {
   </>;
 }
 
+function controlStatus(state: State) {
+  if (state.active) return `Activo · demanda ${state.floor ?? "—"} RPM`;
+  if (state.enabled) return "Iniciando control…";
+  if (!state.wanted) return "SteamOS controla el ventilador";
+  if (!state.supported) return state.reason;
+  if (state.retry_in > 0) return `Reintentando en ${state.retry_in} s`;
+  if (state.reason && state.reason !== "Comprobando disponibilidad") return `Esperando: ${state.reason}`;
+  return "Activando…";
+}
+
+function OverlaySection({ prefs, state, onChange }:
+  { prefs: Prefs; state: State; onChange: (next: Prefs) => void }) {
+  const [open, setOpen] = useState(false);
+  const overlay = prefs.overlay;
+  const set = (patch: Partial<OverlayPrefs>) => onChange({ ...prefs, overlay: { ...overlay, ...patch } });
+  const count = METRICS.filter(([key]) => overlay.items[key]).length;
+  return <PanelSection title="Overlay en pantalla">
+    <PanelSectionRow><ToggleField label="Mostrar overlay de CoreSense" checked={overlay.enabled}
+      description="Sustituye al overlay de rendimiento de Steam mientras está activo."
+      onChange={enabled => set({ enabled })} /></PanelSectionRow>
+    {overlay.enabled && !state.overlay_found && <PanelSectionRow>
+      No se encontró el overlay de Steam. Funciona solo en modo juego; si no aparece, elige una vez cualquier nivel
+      en … → Rendimiento → Nivel del overlay.
+    </PanelSectionRow>}
+    <PanelSectionRow><DropdownItem label="Posición" rgOptions={POSITIONS} selectedOption={overlay.position}
+      onChange={option => set({ position: option.data as string })} /></PanelSectionRow>
+    <PanelSectionRow><SliderField label="Tamaño de letra" min={14} max={40} step={1} showValue
+      value={overlay.font_size} onChange={font_size => set({ font_size })} /></PanelSectionRow>
+    <PanelSectionRow><ButtonItem layout="below" onClick={() => setOpen(!open)}>
+      {open ? "Ocultar métricas ▴" : `Métricas (${count} activas) ▾`}
+    </ButtonItem></PanelSectionRow>
+    {open && METRICS.map(([key, label]) => <PanelSectionRow key={key}>
+      <ToggleField label={label} checked={!!overlay.items[key]}
+        onChange={value => set({ items: { ...overlay.items, [key]: value } })} />
+    </PanelSectionRow>)}
+    {open && <PanelSectionRow><div style={{ fontSize: 12, opacity: .8 }}>
+      Temperatura, energía y frecuencia se muestran en la fila de su chip, junto a su uso. La VRAM también usa la fila de GPU.
+    </div></PanelSectionRow>}
+  </PanelSection>;
+}
+
 function Panel() {
   const [state, setState] = useState<State | null>(null);
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [draft, setDraft] = useState<Config | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [offline, setOffline] = useState(false);
   const [message, setMessage] = useState("");
+  const [log, setLog] = useState<string[] | null>(null);
   const reading = useRef(0);
   const acting = useRef(false);
   const mounted = useRef(false);
@@ -61,6 +131,7 @@ function Panel() {
       const value = await getState();
       if (mounted.current && request === reading.current) {
         setState(value);
+        setPrefs(previous => previous ?? value.prefs);
         setOffline(false);
       }
     } catch {
@@ -83,20 +154,14 @@ function Panel() {
       clearTimeout(timer);
     };
   }, [refresh]);
-  if (!state) return <PanelSection title="Thermal Guardian"><PanelSectionRow>
-    {offline ? "Sin conexión con el backend (offline). Reintentando…" : "Leyendo sensores…"}
+  if (!state || !prefs) return <PanelSection title="CoreSense"><PanelSectionRow>
+    {offline ? "Sin conexión con el backend. Reintentando…" : "Leyendo sensores…"}
   </PanelSectionRow></PanelSection>;
   const saved = state.settings;
   const config = draft ?? saved;
   const unsaved = config.target !== saved.target || config.limit !== saved.limit;
   const invalid = config.limit < config.target + 3;
-  const mode = state.active ? "Automático adaptable" : state.enabled ? "Iniciando control…" : "Monitorización";
-  const blockers: string[] = [];
-  if (busy) blockers.push("Hay una operación en curso (busy).");
-  if (offline) blockers.push("Sin conexión con el backend (offline). Reintentando…");
-  if (!state.enabled && unsaved) blockers.push("Guarda los cambios de temperatura o vuelve a los valores guardados (draft).");
-  if (!state.enabled && state.reason !== "") blockers.push(`${state.reason || "Disponibilidad sin confirmar"} (state.reason)`);
-  const toggleDisabled = blockers.length > 0;
+  const toggleDisabled = busy || offline || !state.supported || (!state.wanted && unsaved);
 
   async function action(fn: () => Promise<void>) {
     if (acting.current) return;
@@ -120,19 +185,34 @@ function Panel() {
     });
     setMessage("");
   }
+  async function updatePrefs(next: Prefs) {
+    setPrefs(next);
+    try { setPrefs(await savePreferences(next)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
   const toggle = (value: boolean) => {
-    if (!toggleDisabled && value !== state.enabled) void action(() => setEnabled(value));
+    if (!toggleDisabled && value !== state.wanted) void action(() => setEnabled(value));
   };
   return <>
     <PanelSection title={state.model}>
-      <PanelSectionRow>{offline ? "Sin conexión · última lectura" : mode}</PanelSectionRow>
       <PanelSectionRow>CPU {temperature(state.sample.cpu)} · GPU {temperature(state.sample.gpu)}</PanelSectionRow>
-      <PanelSectionRow>Ventilador {state.sample.rpm == null ? "—" : `${state.sample.rpm} RPM`}</PanelSectionRow>
-      {state.active && <PanelSectionRow>Demanda adaptable {state.floor} RPM</PanelSectionRow>}
+      <PanelSectionRow>Ventilador {state.sample.rpm == null ? "—" : `${state.sample.rpm} RPM`}
+        {state.tdp != null && ` · TDP ${state.tdp} W`}</PanelSectionRow>
+      {offline && <PanelSectionRow>Sin conexión · última lectura</PanelSectionRow>}
     </PanelSection>
     <PanelSection title="Últimos 90 segundos"><PanelSectionRow>
       <History points={state.history} limit={state.settings.limit} />
     </PanelSectionRow></PanelSection>
+    <PanelSection title="Ventilación">
+      <PanelSectionRow><ToggleField label="Control automático" checked={state.wanted} highlightOnFocus
+        description={controlStatus(state)} disabled={toggleDisabled} onChange={toggle} /></PanelSectionRow>
+      <PanelSectionRow><ToggleField label="Activar al iniciar la consola" checked={prefs.auto_start}
+        disabled={!state.supported} onChange={auto_start => void updatePrefs({ ...prefs, auto_start })} /></PanelSectionRow>
+      {state.last_stop && <PanelSectionRow><div style={{ fontSize: 13 }}>{state.last_stop}</div></PanelSectionRow>}
+      {!state.wanted && unsaved && <PanelSectionRow>Guarda las temperaturas antes de activar el control.</PanelSectionRow>}
+      {state.error && <PanelSectionRow>{state.error}</PanelSectionRow>}
+      {error && error !== state.error && <PanelSectionRow>{error}</PanelSectionRow>}
+    </PanelSection>
     <PanelSection title="Temperaturas">
       <PanelSectionRow><SliderField label="Objetivo (°C)" min={50} max={80} step={1}
         value={config.target} showValue disabled={busy} onChange={v => change("target", v)} /></PanelSectionRow>
@@ -141,29 +221,35 @@ function Panel() {
       <PanelSectionRow>{invalid ? "El límite debe superar al objetivo por al menos 3 °C."
         : `Rango ideal: ${config.target - 3}–${config.target + 2} °C`}</PanelSectionRow>
       <PanelSectionRow><ButtonItem layout="below" disabled={!unsaved || busy || invalid || offline}
-        onClick={() => action(async () => { await saveSettings(config); setDraft(null); setMessage("Ajustes guardados."); })}>
+        onClick={() => action(async () => { await saveSettings(config); setDraft(null); setMessage("Temperaturas guardadas."); })}>
         Guardar temperaturas
       </ButtonItem></PanelSectionRow>
+      {message && <PanelSectionRow>{message}</PanelSectionRow>}
     </PanelSection>
-    <PanelSection title="Ventilación">
-      <PanelSectionRow><ToggleField label="Control automático" checked={state.enabled} highlightOnFocus
-        disabled={toggleDisabled} onChange={toggle} /></PanelSectionRow>
-      {(toggleDisabled || !state.enabled) && <PanelSectionRow><div aria-live="polite">
-        {!offline && !state.enabled && state.reason === "" && <div>Control disponible</div>}
-        {blockers.map(reason => <div key={reason}>{reason}</div>)}
+    <OverlaySection prefs={prefs} state={state} onChange={next => void updatePrefs(next)} />
+    <PanelSection title="Diagnóstico">
+      <PanelSectionRow><ButtonItem layout="below" disabled={busy || offline}
+        onClick={() => action(async () => { setLog(await getLog()); })}>
+        {log ? "Actualizar registro" : "Ver registro del ventilador"}
+      </ButtonItem></PanelSectionRow>
+      {log && <PanelSectionRow><div style={{ fontSize: 10, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+        {log.length ? log.slice(-15).join("\n") : "Sin entradas en este arranque."}
       </div></PanelSectionRow>}
-      <PanelSectionRow><ButtonItem layout="below" disabled={toggleDisabled}
-        onClick={() => toggle(!state.enabled)}>{state.enabled ? "Devolver el control a SteamOS" : "Activar control automático"}</ButtonItem></PanelSectionRow>
-      {state.error && <PanelSectionRow>{state.error}</PanelSectionRow>}
-      {error && error !== state.error && <PanelSectionRow>{error}</PanelSectionRow>}
-      {message && !error && !state.error && <PanelSectionRow>{message}</PanelSectionRow>}
+      <PanelSectionRow><ButtonItem layout="below" disabled={busy || offline}
+        description="Úsalo si el ventilador no responde: detiene CoreSense y vuelve al control de SteamOS."
+        onClick={() => action(async () => {
+          const done = await recover();
+          setMessage(done ? "Control devuelto a SteamOS." : "SteamOS ya tenía el control.");
+        })}>
+        Devolver el control a SteamOS
+      </ButtonItem></PanelSectionRow>
     </PanelSection>
   </>;
 }
 
 export default definePlugin(() => ({
-  name: "Decky Thermal Guardian",
-  titleView: <div className={staticClasses.Title}>Thermal Guardian</div>,
+  name: "CoreSense",
+  titleView: <div className={staticClasses.Title}>CoreSense</div>,
   content: <Panel />,
   icon: <FaThermometerHalf />,
 }));

@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
-from thermal_guardian.control import AdaptiveFloor, DEFAULTS, MAX_RPM, MIN_RPM, settings
-from thermal_guardian.platform_control import valid_lease
+from coresense.control import AdaptiveFloor, DEFAULTS, MAX_RPM, MIN_RPM, settings
+from coresense.platform_control import valid_lease
 
 
 class ControlTests(unittest.TestCase):

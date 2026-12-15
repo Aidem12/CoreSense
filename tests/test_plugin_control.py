@@ -1,0 +1,120 @@
+"""The backend keeps the user's choice: interruptions are recovered without the panel."""
+import asyncio
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "py_modules"))
+
+
+class FakeSession:
+    def __init__(self, *_):
+        self.key = None
+        self.confirmed = False
+        self.begins = 0
+        self.fail_tick = None
+
+    def begin(self, hw, config):
+        self.begins += 1
+        self.key = f"s{self.begins}"
+        self.confirmed = True
+
+    def tick(self, config):
+        if self.fail_tick:
+            raise RuntimeError(self.fail_tick)
+        return {"floor": 3000}
+
+    def end(self):
+        self.key = None
+        self.confirmed = False
+
+
+class PluginControlTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        decky = ModuleType("decky")
+        decky.DECKY_PLUGIN_SETTINGS_DIR = tmp.name
+        spec = importlib.util.spec_from_file_location("coresense_plugin", ROOT / "main.py")
+        self.module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"decky": decky}):
+            spec.loader.exec_module(self.module)
+        hw = Mock(model="Steam Deck LCD")
+        hw.sample.return_value = {"cpu": 60, "gpu": 61, "rpm": 3000}
+        hw.fault_free.return_value = True
+        hw.tdp.return_value = 15
+        self.available = Mock(return_value="")
+        self.native = Mock(return_value=True)
+        for name, value in (("Hardware", Mock(return_value=hw)), ("Session", FakeSession),
+                            ("available", self.available), ("native_active", self.native),
+                            ("BACKOFF", (0,))):
+            patcher = patch.object(self.module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.plugin = self.module.Plugin()
+
+    async def start(self):
+        await self.plugin._main()
+        self.plugin.task.cancel()  # drive the loop by hand
+        self.plugin.overlay.sync = Mock(return_value=False)
+
+    async def test_steam_takeover_is_explained_and_recovered(self):
+        await self.start()
+        await self.plugin.set_enabled(True)
+        session = self.plugin.session
+        self.assertEqual(session.key, "s1")
+        session.fail_tick = "Se perdió la respuesta del controlador"
+        async with self.plugin.lock:
+            try:
+                await self.plugin._step()
+            except RuntimeError as exc:
+                await self.plugin._lost(str(exc))
+        state = await self.plugin.get_state()
+        self.assertTrue(state["wanted"])  # the toggle stays on
+        self.assertFalse(state["enabled"])
+        self.assertIn("SteamOS retomó", state["last_stop"])
+        self.assertEqual(state["error"], "")
+        session.fail_tick = None
+        self.plugin.next_probe = 0
+        async with self.plugin.lock:
+            await self.plugin._step()
+        self.assertEqual(session.key, "s2")
+
+    async def test_waits_while_recovery_is_busy(self):
+        await self.start()
+        self.available.return_value = "Hay un servicio de ventilación o recuperación en uso."
+        await self.plugin.set_enabled(True)
+        self.assertIsNone(self.plugin.session.key)
+        self.assertTrue((await self.plugin.get_state())["wanted"])
+        self.available.return_value = ""
+        self.plugin.next_probe = 0
+        async with self.plugin.lock:
+            await self.plugin._step()
+        self.assertEqual(self.plugin.session.key, "s1")
+
+    async def test_auto_start_preference(self):
+        (self.dir / "preferences.json").write_text('{"auto_start": true}')
+        await self.start()
+        async with self.plugin.lock:
+            await self.plugin._step()
+        self.assertEqual(self.plugin.session.key, "s1")
+
+    async def test_off_and_recover_stop_wanting(self):
+        await self.start()
+        await self.plugin.set_enabled(True)
+        self.assertTrue(await self.plugin.recover())
+        self.assertFalse(self.plugin.wanted)
+        self.assertIsNone(self.plugin.session.key)
+        with patch.object(self.module, "force_restore", return_value=False):
+            self.assertFalse(await self.plugin.recover())
+
+    async def test_permanent_reason_marks_unsupported(self):
+        await self.start()
+        self.plugin.reason = self.module.PERMANENT[0]
+        self.assertFalse((await self.plugin.get_state())["supported"])

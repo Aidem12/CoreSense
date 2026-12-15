@@ -43,9 +43,10 @@ spec = importlib.util.spec_from_file_location("decky_plugin_entry", root / "main
 entry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(entry)
 assert callable(entry.Plugin._main)
-package = root / "py_modules" / "thermal_guardian"
-for name in ("__init__", "control", "hardware", "platform_control", "session"):
-    key = "thermal_guardian" if name == "__init__" else "thermal_guardian." + name
+import coresense.prefs, coresense.overlay
+package = root / "py_modules" / "coresense"
+for name in ("__init__", "control", "hardware", "platform_control", "session", "prefs", "overlay"):
+    key = "coresense" if name == "__init__" else "coresense." + name
     assert Path(sys.modules[key].__file__).resolve() == package / (name + ".py"), key
 """
             result = subprocess.run(

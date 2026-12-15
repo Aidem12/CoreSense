@@ -1,7 +1,17 @@
-# Decky Thermal Guardian
+# CoreSense: estado
 
-Proyecto independiente, 0.1.0. El panel consulta el backend y una ventana de 90 muestras. Solo se guardan las temperaturas. La activación es explícita por sesión.
+Versión 0.2.0 (antes «Decky Thermal Guardian» 0.1.0).
 
-El servicio efímero reutiliza el controlador local de Valve y eleva su demanda de RPM. El temporizador de recuperación de systemd se arma antes del traspaso y sobrevive a la cancelación del arranque. La copia privada en /run incluye el agente y sus módulos. LCD con perfil y controlador reconocidos es el único destino de escritura.
+## Decisiones
 
-Entrega de fuentes. El propietario ejecuta la compilación, las pruebas y la validación de los fallos en una LCD real. Ver README.
+- El interruptor de control representa lo que quiere el usuario (`wanted`). El backend reintenta con espera creciente (5 s a 5 min) y explica el motivo de cada parada. Causa sospechada del «se apaga solo»: SteamOS arranca `jupiter-fan-control.service`, que tiene `Conflicts=` con el servicio adaptativo.
+- La disponibilidad se comprueba cada 3 s mientras se quiere el control y no está activo (antes 15 s).
+- Overlay mediante el mangoapp de Steam: se localiza `MANGOHUD_CONFIGFILE` en `/proc/<pid>/environ`, se escribe en el mismo inodo y se guarda el último nivel de Steam en `steam-overlay.conf` para restaurarlo.
+- El TDP se muestra como `custom_text` y solo se reescribe al cambiar.
+
+## Pendiente de validar en una LCD real
+
+- Que el control se reactive solo tras una toma de control de SteamOS, y el mensaje que aparece.
+- Que mangoapp recargue la configuración y muestre todas las métricas en horizontal.
+- Que al apagar el overlay vuelva el nivel de Steam.
+- Botones de registro y de devolver el control.

@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py_modules"))
-from thermal_guardian.hardware import Hardware
+from coresense.hardware import Hardware
 
-spec = importlib.util.spec_from_file_location("guardian_agent", ROOT / "systemd/agent.py")
+spec = importlib.util.spec_from_file_location("coresense_agent", ROOT / "systemd/agent.py")
 agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
 
@@ -47,7 +47,7 @@ class SensorTests(unittest.TestCase):
         self.file("class/hwmon/hwmon12/name", "steamdeck_hwmon")
         self.assertEqual(self.hw().sample(), {"cpu": 62, "gpu": None, "rpm": None})
 
-    @patch("thermal_guardian.hardware.platform.system", return_value="Linux")
+    @patch("coresense.hardware.platform.system", return_value="Linux")
     def test_recovery_releases_only_supported_lcd(self, _):
         agent.release(self.hw())
         self.assertEqual(self.fan.read_text().strip(), "0")
@@ -58,7 +58,7 @@ class SensorTests(unittest.TestCase):
                 agent.release(self.hw())
             self.assertEqual(self.fan.read_text(), "3000")
 
-    @patch("thermal_guardian.hardware.platform.system", return_value="Windows")
+    @patch("coresense.hardware.platform.system", return_value="Windows")
     def test_no_windows_writes(self, _):
         with self.assertRaises(RuntimeError):
             agent.release(self.hw())

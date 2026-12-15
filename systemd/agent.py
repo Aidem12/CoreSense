@@ -12,9 +12,9 @@ from contextlib import nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from thermal_guardian.control import AdaptiveFloor, MAX_RPM, MIN_RPM, atomic_json, settings
-from thermal_guardian.hardware import Hardware
-from thermal_guardian.platform_control import (
+from coresense.control import AdaptiveFloor, MAX_RPM, MIN_RPM, atomic_json, settings
+from coresense.hardware import Hardware
+from coresense.platform_control import (
     GUARD, NATIVE, PID_HASH, PROFILE, RUN, SCRIPT, STOCK, SUPPORTED, TIMER, boot, ctl,
     lease_lock, prop, receipt, same_awake_period, stock_matches, valid_lease,
 )
@@ -39,7 +39,7 @@ def release(hw):
 
 def restore():
     if prop(GUARD, "ActiveState") not in ("inactive", "failed"):
-        raise RuntimeError("Esperando la parada de Thermal Guardian")
+        raise RuntimeError("Esperando la parada de CoreSense")
     state = prop(NATIVE, "ActiveState")
     if state not in ("active", "inactive", "failed"):
         raise RuntimeError("SteamOS está cambiando de estado")

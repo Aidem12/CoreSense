@@ -1,0 +1,21 @@
+[Unit]
+Description=Decky CoreSense adaptive LCD fan demand
+Conflicts=jupiter-fan-control.service
+Requisite=coresense-restore.timer
+BindsTo=coresense-restore.timer
+After=jupiter-fan-control.service coresense-restore.timer
+JobTimeoutSec=15s
+
+[Service]
+Type=notify
+NotifyAccess=main
+UnsetEnvironment=LD_LIBRARY_PATH LD_PRELOAD LD_AUDIT PYTHONHOME PYTHONPATH DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS
+ExecStart=/usr/bin/python3 -IB /run/coresense/agent.py run
+ExecStopPost=-/usr/bin/python3 -IB /run/coresense/agent.py release
+ExecStopPost=/usr/bin/systemctl --system --no-block start coresense-restore.service
+WatchdogSec=12s
+WatchdogSignal=SIGKILL
+TimeoutStartSec=12s
+TimeoutStopSec=6s
+Restart=no
+UMask=0077

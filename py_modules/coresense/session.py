@@ -52,7 +52,7 @@ class Session:
             dest = UNITS / name
             if dest.is_symlink() or (dest.exists() and dest.read_bytes() != source.read_bytes()):
                 raise RuntimeError("Hay otra definición de la unidad temporal. Revisa la recuperación y reinicia SteamOS.")
-        package = RUN / "thermal_guardian"
+        package = RUN / "coresense"
         private_dir(package)
         for name in ("__init__.py", "control.py", "hardware.py", "platform_control.py"):
             install_runtime_file(Path(__file__).parent / name, package / name)
