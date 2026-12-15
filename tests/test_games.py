@@ -38,5 +38,8 @@ class GamesTests(unittest.TestCase):
         self.assertEqual(load_profiles(path), {"570": DEFAULTS})
         path.write_text('{"570": {"low": 1}, "abc": {}, "620": ' + __import__("json").dumps(DEFAULTS) + '}')
         self.assertEqual(load_profiles(path), {"620": DEFAULTS})
+        older = {k: v for k, v in DEFAULTS.items() if k != "outer_angle"} | {"low": 55}
+        path.write_text(__import__("json").dumps({"700": older}))
+        self.assertEqual(load_profiles(path), {"700": {**DEFAULTS, "low": 55}})
         path.write_text("{broken")
         self.assertEqual(load_profiles(path), {})

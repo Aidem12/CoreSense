@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .control import atomic_json, settings
+from .control import DEFAULTS, atomic_json, settings
 
 
 def _start_time(entry):
@@ -47,8 +47,9 @@ def load_profiles(path):
     if isinstance(data, dict):
         for key, value in data.items():
             try:
-                if key.isdigit() and int(key) > 0:
-                    profiles[key] = settings(value)
+                if key.isdigit() and int(key) > 0 and isinstance(value, dict):
+                    # Profiles from older versions lack newer keys: those take the defaults.
+                    profiles[key] = settings({**DEFAULTS, **value})
             except ValueError:
                 continue
     return profiles

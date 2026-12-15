@@ -1,3 +1,4 @@
+import copy
 import sys
 import tempfile
 import unittest
@@ -103,3 +104,17 @@ class PrefsTests(unittest.TestCase):
             self.assertEqual(prefs.load(path), prefs.DEFAULTS)
             prefs.save(path, {"auto_start": True})
             self.assertTrue(prefs.load(path)["auto_start"])
+
+
+class FpsLowsTests(unittest.TestCase):
+    def test_low_fps_share_one_row(self):
+        from coresense.prefs import DEFAULTS as PREFS
+        overlay = copy.deepcopy(PREFS["overlay"])
+        overlay["items"].update(fps_low_1=True, fps_low_01=True)
+        lines = build(overlay, [], 15).splitlines()
+        self.assertIn("fps_metrics=0.01,0.001", lines)
+        self.assertLess(lines.index("fps"), lines.index("fps_metrics=0.01,0.001"))
+        overlay["items"].update(fps_low_1=False)
+        self.assertIn("fps_metrics=0.001", build(overlay, [], 15).splitlines())
+        overlay["items"].update(fps_low_01=False)
+        self.assertNotIn("fps_metrics", build(overlay, [], 15))

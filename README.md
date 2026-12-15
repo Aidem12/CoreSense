@@ -8,9 +8,9 @@ The panel is in Spanish.
 
 ### Adaptive fan control (Steam Deck LCD)
 
-- **Fan curve**: set a minimum and a maximum temperature and the fan speed (%) you want at each of them. Between them the speed follows a straight line; past the maximum it climbs progressively to 100 % within 5 °C. Below the minimum SteamOS decides on its own, so the fan can stop at idle. The panel draws the curve and the current point.
+- **Fan curve**: set a minimum and a maximum temperature and the fan speed (%) you want at each of them. The curve has three parts: between the two temperatures the speed follows a straight line; above the maximum and below the minimum the line turns steeper, by an angle you choose (45–85°, 60° by default, as drawn on the panel chart). Above the maximum it climbs faster to 100 %; below the minimum it slows down faster to the fan's floor (about 30 %), and from there SteamOS decides on its own, so the fan can stop at idle. Changes are still rate limited, so the fan never jumps at once. The panel draws the curve and the current point.
 - Changes are smoothed and rate limited (faster up than down) so the fan does not pulse.
-- **Spike filter**: a rise has to last a few seconds (8 by default, adjustable 0–20) before the curve reacts, so opening an app or loading a game does not spin the fan up. Readings past the 100 % point always count at once.
+- **Spike filter**: a rise has to last a few seconds (8 by default, adjustable 0–20) before the curve reacts, so opening an app or loading a game does not spin the fan up. Readings from the maximum + 5 °C always count at once.
 - The curve follows the hottest of CPU and GPU.
 - **Per-game profiles**: while a game is running, give it its own curve. It is used only while that game is open; otherwise the global curve applies. Saved profiles can be deleted from the panel.
 - **Notifications**: when a game starts, a toast shows its name and the curve in use (custom or global, with its range); when it closes, it shows that the global curve is back. Only while fan control is on.
@@ -22,7 +22,7 @@ The panel is in Spanish.
 
 A horizontal bar like Steam's level 2 overlay, drawn by Steam's own `mangoapp`. Each metric can be turned on or off:
 
-FPS, frametime graph, CPU/GPU usage, temperature, power and clock, RAM, VRAM, battery %, remaining battery time, battery power, TDP limit, fan RPM and throttling warning. You can also pick the position and font size.
+FPS, 1 % and 0.1 % low FPS, frametime graph, CPU/GPU usage, temperature, power and clock, RAM, VRAM, battery %, remaining battery time, battery power, TDP limit, fan RPM and throttling warning. You can also pick the position and font size.
 
 While it is on, it takes the place of Steam's Performance Overlay level. Turning it off gives back the level Steam had.
 

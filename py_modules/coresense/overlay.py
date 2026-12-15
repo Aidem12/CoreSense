@@ -13,13 +13,15 @@ STEAM_KEYS = ("control", "mangoapp_steam", "fsr_steam_sharpness", "nis_steam_sha
 DEFAULT_PREFIX = ["control=mangohud", "mangoapp_steam", "fsr_steam_sharpness=5", "nis_steam_sharpness=10"]
 # Plugin item -> MangoHud key, in the order shown on screen.
 KEYS = {
-    "fps": "fps", "fps_graph": "frame_timing",
+    "fps": "fps", "fps_low_1": None, "fps_low_01": None, "fps_graph": "frame_timing",
     "cpu_load": "cpu_stats", "cpu_temp": "cpu_temp", "cpu_power": "cpu_power", "cpu_clock": "cpu_mhz",
     "gpu_load": "gpu_stats", "gpu_temp": "gpu_temp", "gpu_power": "gpu_power", "gpu_clock": "gpu_core_clock",
     "ram": "ram", "vram": "vram",
     "battery": "battery", "battery_time": "battery_time", "battery_power": "battery_watt",
     "tdp": None, "fan": "fan", "throttling": "throttling_status",
 }
+# Low FPS share one MangoHud row: fps_metrics with the fractions to show.
+FPS_LOWS = {"fps_low_1": "0.01", "fps_low_01": "0.001"}
 # MangoHud draws these inside another row, which must then be shown too.
 NEEDS = {
     "cpu_stats": ("cpu_temp", "cpu_power", "cpu_mhz"),
@@ -47,7 +49,11 @@ def build(overlay, prefix, tdp):
     for name in KEYS:
         key = KEYS[name]
         if key is None:
-            if name == "tdp" and items.get("tdp") and tdp:
+            if name == "fps_low_1":
+                lows = [value for item, value in FPS_LOWS.items() if items.get(item)]
+                if lows:
+                    lines.append("fps_metrics=" + ",".join(lows))
+            elif name == "tdp" and items.get("tdp") and tdp:
                 lines.append(f"custom_text=TDP {tdp} W")
         elif key in wanted:
             lines.append(key)

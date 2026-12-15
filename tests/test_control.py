@@ -4,12 +4,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
 from coresense.control import (
-    DEFAULTS, DOWN_RATE, UP_RATE, FanCurve, MAX_RPM, MIN_RPM, curve_rpm, saved_settings, settings,
+    DEFAULTS, DOWN_RATE, FLOOR, UP_RATE, FanCurve, MAX_RPM, MIN_RPM, curve_percent, curve_rpm,
+    curve_start, outer_slope, saved_settings, settings,
 )
 from coresense.platform_control import valid_lease
 
 # The range used on the Deck report: 60–75 °C.
-DECK = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80, "spike": 8}
+DECK = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80, "spike": 8, "outer_angle": 60}
 
 
 class Plant:
@@ -43,7 +44,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings(dict(DEFAULTS)), DEFAULTS)
         for patch in ({"low": 40}, {"high": 62}, {"high": 86}, {"min_speed": 20}, {"max_speed": 25},
                       {"max_speed": 101}, {"low": True}, {"min_speed": 50.5},
-                      {"spike": 21}, {"spike": -1}, {"spike": "8"}):
+                      {"spike": 21}, {"spike": -1}, {"spike": "8"},
+                      {"outer_angle": 44}, {"outer_angle": 86}, {"outer_angle": 60.0}):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 settings({**DEFAULTS, **patch})
 
@@ -61,8 +63,39 @@ class CurveTests(unittest.TestCase):
         self.assertEqual(curve_rpm(60, DECK), MIN_RPM)        # 30 % = 2190, raised to the floor
         self.assertAlmostEqual(curve_rpm(67.5, DECK), 0.55 * MAX_RPM)
         self.assertAlmostEqual(curve_rpm(75, DECK), 0.80 * MAX_RPM)
-        self.assertAlmostEqual(curve_rpm(77.5, DECK), 0.90 * MAX_RPM)
+        slope = outer_slope(DECK)                            # 60° on the chart: ~6.9 % per °C
+        self.assertAlmostEqual(slope, 6.93, places=2)
+        self.assertAlmostEqual(curve_rpm(77, DECK), (80 + 2 * slope) / 100 * MAX_RPM)
+        self.assertEqual(curve_rpm(78, DECK), MAX_RPM)
         self.assertEqual(curve_rpm(90, DECK), MAX_RPM)
+
+    def test_three_parts_steeper_outside_the_range(self):
+        config = {**DECK, "min_speed": 50}
+        inside = (config["max_speed"] - config["min_speed"]) / (config["high"] - config["low"])
+        below = curve_percent(59, config) - curve_percent(58, config)
+        above = curve_percent(76, config) - curve_percent(75, config)
+        self.assertGreater(below, 2 * inside)
+        self.assertGreater(above, 2 * inside)
+        self.assertAlmostEqual(curve_percent(curve_start(config), config), FLOOR)
+        self.assertLess(curve_start(config), 58)
+        steeper = {**config, "outer_angle": 80}
+        self.assertGreater(curve_start(steeper), curve_start(config))
+        self.assertGreater(curve_percent(76, steeper), curve_percent(76, config))
+        self.assertEqual(curve_start(DECK), DECK["low"])   # 30 % is already the floor
+
+    def test_lower_part_slows_down_then_valve_decides(self):
+        config = {**DECK, "min_speed": 50, "spike": 0}
+        ctl = FanCurve()
+        for t in range(60):
+            rpm = ctl.update(60, 58, 3650, config, t)
+        self.assertAlmostEqual(rpm, 0.5 * MAX_RPM, delta=60)
+        for t in range(60, 90):
+            rpm = ctl.update(58.5, 58, 3650, config, t)
+        self.assertAlmostEqual(rpm, curve_rpm(58.5, config), delta=150)
+        self.assertLess(rpm, 0.5 * MAX_RPM - 500)
+        for t in range(90, 150):
+            rpm = ctl.update(curve_start(config) - 5, 50, 2300, config, t)
+        self.assertEqual(rpm, 0)
 
     def test_full_speed_only_past_the_maximum(self):
         # Deck report: 6000–7000 RPM at 68–70 °C with a 60–75 °C range.
@@ -135,10 +168,10 @@ class CurveTests(unittest.TestCase):
         for t in range(40):
             rpm = ctl.update(75, 70, 5000, config, t)
         self.assertAlmostEqual(rpm, 0.8 * MAX_RPM, delta=60)
-        steps = [ctl.update(78, 70, 5840, config, t) for t in range(40, 50)]
+        steps = [ctl.update(76.5, 70, 5840, config, t) for t in range(40, 50)]
         increases = [b - a for a, b in zip([rpm] + steps, steps)]
         self.assertTrue(all(0 <= step <= UP_RATE for step in increases))
-        self.assertAlmostEqual(steps[-1], curve_rpm(78, config), delta=60)
+        self.assertAlmostEqual(steps[-1], curve_rpm(76.5, config), delta=60)
         self.assertLess(steps[-1], MAX_RPM)
 
     def test_settles_on_the_curve_without_oscillating(self):

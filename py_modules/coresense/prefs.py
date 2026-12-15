@@ -7,7 +7,7 @@ from .control import atomic_json
 POSITIONS = ("top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right")
 # Order is the order shown on screen. Value: enabled by default.
 ITEMS = {
-    "fps": True, "fps_graph": True,
+    "fps": True, "fps_low_1": True, "fps_low_01": False, "fps_graph": True,
     "cpu_load": True, "cpu_temp": True, "cpu_power": True, "cpu_clock": False,
     "gpu_load": True, "gpu_temp": True, "gpu_power": True, "gpu_clock": False,
     "ram": True, "vram": True,
