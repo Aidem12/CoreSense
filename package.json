@@ -1,7 +1,7 @@
 {
-  "name": "decky-thermal-guardian",
-  "version": "0.1.0",
-  "description": "Adaptive cooling for Steam Deck LCD",
+  "name": "coresense",
+  "version": "0.2.0",
+  "description": "Adaptive fan control and on-screen overlay for Steam Deck",
   "type": "module",
   "private": true,
   "author": "Aidem12",

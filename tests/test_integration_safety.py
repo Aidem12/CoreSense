@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py_modules"))
-from thermal_guardian import platform_control
+from coresense import platform_control
 
 
 class IntegrationSafetyTests(unittest.IsolatedAsyncioTestCase):
@@ -30,7 +30,7 @@ class IntegrationSafetyTests(unittest.IsolatedAsyncioTestCase):
                 return snapshot
             hw.sample.side_effect = sample
             with patch.object(module, "Hardware", return_value=hw), patch.object(module, "available", return_value=""), \
-                 patch.object(module.Session, "begin") as begin, patch("thermal_guardian.session.ctl") as ctl:
+                 patch.object(module.Session, "begin") as begin, patch("coresense.session.ctl") as ctl:
                 plugin = module.Plugin()
                 await plugin._main()
                 sampled.clear()

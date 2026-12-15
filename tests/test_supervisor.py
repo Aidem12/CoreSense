@@ -11,9 +11,9 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py_modules"))
-from thermal_guardian.control import DEFAULTS, atomic_json
-from thermal_guardian.platform_control import GUARD, NATIVE, RESTORE, TIMER, valid_lease
-from thermal_guardian.session import Session
+from coresense.control import DEFAULTS, atomic_json
+from coresense.platform_control import GUARD, NATIVE, RESTORE, TIMER, valid_lease
+from coresense.session import Session
 
 spec = importlib.util.spec_from_file_location("supervised_fan", ROOT / "systemd/agent.py")
 agent = importlib.util.module_from_spec(spec)
@@ -140,16 +140,16 @@ class SupervisorTests(unittest.TestCase):
             with self.subTest(timer_state=timer_state), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
                 runtime = Path(tmp)
                 for mod in ("session", "platform_control"):
-                    stack.enter_context(patch("thermal_guardian." + mod + ".RUN", runtime))
+                    stack.enter_context(patch("coresense." + mod + ".RUN", runtime))
                 for name, kw in (("lease_lock", {"return_value": Lock()}), ("private_dir", {}),
                                  ("boot", {"return_value": 5})):
-                    stack.enter_context(patch("thermal_guardian.session." + name, **kw))
+                    stack.enter_context(patch("coresense.session." + name, **kw))
                 properties = {(TIMER, "ActiveState"): "active", (TIMER, "SubState"): timer_state,
                               (NATIVE, "SubState"): "running"}
-                stack.enter_context(patch("thermal_guardian.session.prop", side_effect=lambda u, p: properties[u, p]))
+                stack.enter_context(patch("coresense.session.prop", side_effect=lambda u, p: properties[u, p]))
                 session = Session(ROOT)
                 stack.enter_context(patch.object(session, "prepare"))
-                ctl = stack.enter_context(patch("thermal_guardian.session.ctl"))
+                ctl = stack.enter_context(patch("coresense.session.ctl"))
                 if timer_state == "dead":
                     with self.assertRaisesRegex(RuntimeError, "armar"):
                         session.begin(Mock(), DEFAULTS)
@@ -167,7 +167,7 @@ class SupervisorTests(unittest.TestCase):
             atomic_json(runtime / "handover.json", {"session": "a"})
             atomic_json(runtime / "lease.json", {"session": "a", "time": 10, "sleep_offset": 0})
             stack.enter_context(patch.object(agent, "RUN", runtime))
-            stack.enter_context(patch("thermal_guardian.platform_control.RUN", runtime))
+            stack.enter_context(patch("coresense.platform_control.RUN", runtime))
             stack.enter_context(patch.object(agent, "lease_lock", return_value=Lock()))
             stack.enter_context(patch.object(agent, "boot", return_value=11))
             stack.enter_context(patch.object(agent, "prop", return_value="inactive"))
@@ -195,7 +195,7 @@ class SupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             runtime = Path(tmp)
             stack.enter_context(patch.object(agent, "RUN", runtime))
-            stack.enter_context(patch("thermal_guardian.platform_control.RUN", runtime))
+            stack.enter_context(patch("coresense.platform_control.RUN", runtime))
             stack.enter_context(patch.object(agent, "lease_lock", return_value=Lock()))
             stack.enter_context(patch.object(agent, "boot", return_value=11))
             stack.enter_context(patch.object(agent.time, "monotonic", return_value=11))
@@ -210,16 +210,16 @@ class SupervisorTests(unittest.TestCase):
     def test_stop_revokes_lease_even_if_transient_job_is_cancelled(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime = Path(directory)
-            with patch("thermal_guardian.session.RUN", runtime), patch("thermal_guardian.platform_control.RUN", runtime), \
-                 patch("thermal_guardian.session.ctl") as ctl, patch("thermal_guardian.session.boot", return_value=5), \
-                 patch("thermal_guardian.platform_control.time.monotonic", return_value=5), \
-                 patch("thermal_guardian.session.lease_lock", return_value=Lock()):
+            with patch("coresense.session.RUN", runtime), patch("coresense.platform_control.RUN", runtime), \
+                 patch("coresense.session.ctl") as ctl, patch("coresense.session.boot", return_value=5), \
+                 patch("coresense.platform_control.time.monotonic", return_value=5), \
+                 patch("coresense.session.lease_lock", return_value=Lock()):
                 session = Session(ROOT)
                 session.key = "abc"
                 atomic_json(runtime / "handover.json", {"session": "abc"})
                 atomic_json(runtime / "lease.json", {"session": "abc", "time": 4, "settings": DEFAULTS, "sleep_offset": 0})
                 session.heartbeat(DEFAULTS)
-                from thermal_guardian.platform_control import receipt
+                from coresense.platform_control import receipt
                 self.assertTrue(valid_lease(receipt("lease.json"), "abc", 6))
                 session.end()
                 self.assertFalse((runtime / "lease.json").exists())
