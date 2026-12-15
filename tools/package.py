@@ -12,7 +12,7 @@ FILES = [
     "systemd/agent.py", "systemd/coresense-fan.service",
     "systemd/coresense-restore.service", "systemd/coresense-restore.timer",
     *["py_modules/coresense/" + name + ".py" for name in
-      ("__init__", "hardware", "control", "session", "platform_control", "prefs", "overlay")],
+      ("__init__", "hardware", "control", "session", "platform_control", "prefs", "overlay", "games")],
 ]
 
 

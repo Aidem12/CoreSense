@@ -26,6 +26,7 @@ Guide for agents working on CoreSense.
   - `platform_control.py`: systemd helpers, availability reasons (`PERMANENT` ones disable the toggle), journal, emergency restore.
   - `session.py`: handover to the systemd agent (lease, timer, guard).
   - `prefs.py`: panel preferences (`auto_start`, overlay), stored in `preferences.json`.
+  - `games.py`: running game detection (`/proc`) and per-game curves (`profiles.json`).
   - `overlay.py`: finds mangoapp's `MANGOHUD_CONFIGFILE`, writes the CoreSense config in place and restores Steam's.
 - `systemd/`: agent and units copied to `/run` (`coresense-fan.service`, `coresense-restore.service`, `coresense-restore.timer`).
 - `src/index.tsx`: panel.
@@ -33,7 +34,7 @@ Guide for agents working on CoreSense.
 
 ## Backend API
 
-`get_state`, `save_settings`, `save_preferences`, `set_enabled(bool)`, `recover`, `get_log`.
+`get_state`, `save_settings`, `set_profile(bool)`, `delete_profile(appid)`, `save_preferences`, `set_enabled(bool)`, `recover`, `get_log`.
 
 ## Validation
 

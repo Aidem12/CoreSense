@@ -25,6 +25,7 @@ class FakeSession:
         self.confirmed = True
 
     def tick(self, config):
+        self.last_config = config
         if self.fail_tick:
             raise RuntimeError(self.fail_tick)
         return {"floor": 3000}
@@ -51,9 +52,10 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         hw.tdp.return_value = 15
         self.available = Mock(return_value="")
         self.native = Mock(return_value=True)
+        self.running = Mock(return_value=0)
         for name, value in (("Hardware", Mock(return_value=hw)), ("Session", FakeSession),
                             ("available", self.available), ("native_active", self.native),
-                            ("BACKOFF", (0,))):
+                            ("BACKOFF", (0,)), ("running_app", self.running)):
             patcher = patch.object(self.module, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -118,3 +120,33 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         await self.start()
         self.plugin.reason = self.module.PERMANENT[0]
         self.assertFalse((await self.plugin.get_state())["supported"])
+
+    async def test_game_profile_is_used_while_the_game_runs(self):
+        await self.start()
+        await self.plugin.set_enabled(True)
+        with self.assertRaises(ValueError):
+            await self.plugin.set_profile(True)   # no game running yet
+        self.running.return_value = 570
+        self.plugin.next_app_check = 0
+        async with self.plugin.lock:
+            await self.plugin._step()
+        await self.plugin.set_profile(True)
+        quiet = {**self.plugin.config, "low": 66, "high": 80}
+        await self.plugin.save_settings(quiet)    # edits the game's curve, not the global one
+        self.assertNotEqual(self.plugin.config, quiet)
+        async with self.plugin.lock:
+            await self.plugin._step()
+        self.assertEqual(self.plugin.session.last_config, quiet)
+        state = await self.plugin.get_state()
+        self.assertTrue(state["has_profile"])
+        self.assertEqual(state["profiles"], [570])
+        self.assertEqual(state["settings"], quiet)
+        self.assertIn("570", (self.dir / "profiles.json").read_text())
+        # Game closed: back to the global curve, profile kept for next time.
+        self.running.return_value = 0
+        self.plugin.next_app_check = 0
+        async with self.plugin.lock:
+            await self.plugin._step()
+        self.assertEqual(self.plugin.session.last_config, self.plugin.config)
+        await self.plugin.delete_profile(570)
+        self.assertEqual((await self.plugin.get_state())["profiles"], [])

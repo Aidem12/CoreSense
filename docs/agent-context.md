@@ -15,7 +15,12 @@ Versión 0.2.0 (antes «Decky Thermal Guardian» 0.1.0).
 
 - Filtro de picos: se usa la lectura mínima de los últimos `spike` s (8 por defecto), salvo a partir de máxima +5 °C. Sensor configurable (máx, CPU, GPU, promedio). La curva de Valve sigue debajo y reacciona a los picos y por encima de 55 °C (2000 RPM a 55 °C; mínimo de 2000 RPM mientras carga).
 
+- Sin selector de sensor: siempre el más caliente. Subida limitada a 300 RPM/s también sobre la máxima (800 RPM/s solo desde máxima +5 °C).
+- Perfiles por juego en `profiles.json` (appid → curva). El juego se detecta en `/proc` (`reaper SteamLaunch AppId=N`) cada 5 s; los nombres los da `appStore` en el panel.
+
 ## Pendiente de validar en una LCD real
+
+- Que el perfil se active al abrir el juego y vuelva la curva global al cerrarlo.
 
 - Que abrir Chrome o cargar un juego ya no acelere el ventilador de CoreSense.
 

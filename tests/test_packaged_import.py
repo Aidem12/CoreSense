@@ -43,9 +43,9 @@ spec = importlib.util.spec_from_file_location("decky_plugin_entry", root / "main
 entry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(entry)
 assert callable(entry.Plugin._main)
-import coresense.prefs, coresense.overlay
+import coresense.prefs, coresense.overlay, coresense.games
 package = root / "py_modules" / "coresense"
-for name in ("__init__", "control", "hardware", "platform_control", "session", "prefs", "overlay"):
+for name in ("__init__", "control", "hardware", "platform_control", "session", "prefs", "overlay", "games"):
     key = "coresense" if name == "__init__" else "coresense." + name
     assert Path(sys.modules[key].__file__).resolve() == package / (name + ".py"), key
 """

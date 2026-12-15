@@ -4,12 +4,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
 from coresense.control import (
-    DEFAULTS, DOWN_RATE, FanCurve, MAX_RPM, MIN_RPM, curve_rpm, saved_settings, settings,
+    DEFAULTS, DOWN_RATE, UP_RATE, FanCurve, MAX_RPM, MIN_RPM, curve_rpm, saved_settings, settings,
 )
 from coresense.platform_control import valid_lease
 
 # The range used on the Deck report: 60–75 °C.
-DECK = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80, "sensor": "max", "spike": 8}
+DECK = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80, "spike": 8}
 
 
 class Plant:
@@ -42,7 +42,7 @@ class SettingsTests(unittest.TestCase):
     def test_validation(self):
         self.assertEqual(settings(dict(DEFAULTS)), DEFAULTS)
         for patch in ({"low": 40}, {"high": 62}, {"high": 86}, {"min_speed": 20}, {"max_speed": 25},
-                      {"max_speed": 101}, {"low": True}, {"min_speed": 50.5}, {"sensor": "ssd"},
+                      {"max_speed": 101}, {"low": True}, {"min_speed": 50.5},
                       {"spike": 21}, {"spike": -1}, {"spike": "8"}):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 settings({**DEFAULTS, **patch})
@@ -122,14 +122,24 @@ class CurveTests(unittest.TestCase):
         ctl.update(62, 60, 2400, DECK, 0)
         self.assertGreater(ctl.update(82, 60, 2400, DECK, 1), 2400 + 500)
 
-    def test_sensor_choice(self):
-        for sensor, expected in (("max", 70), ("cpu", 70), ("gpu", 64), ("avg", 67)):
-            ctl = FanCurve()
-            config = {**DECK, "sensor": sensor, "spike": 0}
-            for t in range(60):
-                rpm = ctl.update(70, 64, 2400, config, t)
-            with self.subTest(sensor=sensor):
-                self.assertAlmostEqual(rpm, curve_rpm(expected, config), delta=60)
+    def test_follows_the_hottest_chip(self):
+        ctl = FanCurve()
+        config = {**DECK, "spike": 0}
+        for t in range(60):
+            rpm = ctl.update(64, 70, 2400, config, t)
+        self.assertAlmostEqual(rpm, curve_rpm(70, config), delta=60)
+
+    def test_past_the_maximum_climbs_progressively(self):
+        ctl = FanCurve()
+        config = {**DECK, "spike": 0}
+        for t in range(40):
+            rpm = ctl.update(75, 70, 5000, config, t)
+        self.assertAlmostEqual(rpm, 0.8 * MAX_RPM, delta=60)
+        steps = [ctl.update(78, 70, 5840, config, t) for t in range(40, 50)]
+        increases = [b - a for a, b in zip([rpm] + steps, steps)]
+        self.assertTrue(all(0 <= step <= UP_RATE for step in increases))
+        self.assertAlmostEqual(steps[-1], curve_rpm(78, config), delta=60)
+        self.assertLess(steps[-1], MAX_RPM)
 
     def test_settles_on_the_curve_without_oscillating(self):
         temps, rpm = settle(DECK, watts=15)

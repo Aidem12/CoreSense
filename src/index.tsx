@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FaThermometerHalf } from "react-icons/fa";
 
 type Config = {
-  low: number; high: number; min_speed: number; max_speed: number; sensor: string; spike: number;
+  low: number; high: number; min_speed: number; max_speed: number; spike: number;
 };
 type Sample = { cpu: number | null; gpu: number | null; rpm: number | null };
 type Point = Sample & { time: number };
@@ -18,6 +18,7 @@ type State = {
   reason: string; error: string; last_stop: string; retry_in: number;
   floor: number | null; command: number | null; tdp: number | null;
   prefs: Prefs; overlay_found: boolean; overlay_active: boolean;
+  app: number; has_profile: boolean; profiles: number[]; global_settings: Config;
 };
 const getState = callable<[], State>("get_state");
 const saveSettings = callable<[Config], Config>("save_settings");
@@ -25,21 +26,21 @@ const savePreferences = callable<[Prefs], Prefs>("save_preferences");
 const setEnabled = callable<[boolean], void>("set_enabled");
 const recover = callable<[], boolean>("recover");
 const getLog = callable<[], string[]>("get_log");
+const setProfile = callable<[boolean], void>("set_profile");
+const deleteProfile = callable<[number], void>("delete_profile");
 const temperature = (value: number | null) => value == null ? "—" : `${value.toFixed(1)} °C`;
 const colors = { cpu: "#67ccff", gpu: "#ffc875" };
 const MAX_RPM = 7300;
 const OVERSHOOT = 5;
 const sameConfig = (a: Config, b: Config) =>
   (Object.keys(a) as (keyof Config)[]).every(key => a[key] === b[key]);
-const SENSOR_OPTIONS = [
-  { data: "max", label: "El más caliente (recomendado)" }, { data: "cpu", label: "CPU" },
-  { data: "gpu", label: "GPU" }, { data: "avg", label: "Promedio CPU/GPU" },
-];
-function drivingTemp(sample: Sample, sensor: string) {
-  const { cpu, gpu } = sample;
-  if (cpu == null || gpu == null) return cpu ?? gpu;
-  return sensor === "cpu" ? cpu : sensor === "gpu" ? gpu : sensor === "avg" ? (cpu + gpu) / 2 : Math.max(cpu, gpu);
+function appName(appid: number) {
+  const store = (window as unknown as { appStore?: { GetAppOverviewByAppID?: (id: number) => { display_name?: string } | null } }).appStore;
+  try { return store?.GetAppOverviewByAppID?.(appid)?.display_name || `App ${appid}`; }
+  catch { return `App ${appid}`; }
 }
+const hottest = (sample: Sample) =>
+  sample.cpu == null && sample.gpu == null ? null : Math.max(sample.cpu ?? 0, sample.gpu ?? 0);
 
 function CurveChart({ config, temp, rpm }: { config: Config; temp: number | null; rpm: number | null }) {
   const left = config.low - 10;
@@ -170,11 +171,16 @@ function Panel() {
   const reading = useRef(0);
   const acting = useRef(false);
   const mounted = useRef(false);
+  const scope = useRef("");
   const refresh = useCallback(async () => {
     const request = ++reading.current;
     try {
       const value = await getState();
       if (mounted.current && request === reading.current) {
+        // Another game or a profile switch: the draft belonged to the previous curve.
+        const current = `${value.app}:${value.has_profile}`;
+        if (scope.current && scope.current !== current) setDraft(null);
+        scope.current = current;
         setState(value);
         setPrefs(previous => previous ?? value.prefs);
         setOffline(false);
@@ -258,11 +264,13 @@ function Panel() {
       {state.error && <PanelSectionRow>{state.error}</PanelSectionRow>}
       {error && error !== state.error && <PanelSectionRow>{error}</PanelSectionRow>}
     </PanelSection>
-    <PanelSection title="Curva del ventilador">
-      <PanelSectionRow><CurveChart config={config} rpm={state.sample.rpm}
-        temp={drivingTemp(state.sample, config.sensor)} /></PanelSectionRow>
-      <PanelSectionRow><DropdownItem label="Temperatura que guía el ventilador" rgOptions={SENSOR_OPTIONS}
-        selectedOption={config.sensor} disabled={busy} onChange={option => change("sensor", option.data as string)} /></PanelSectionRow>
+    <PanelSection title={state.has_profile ? `Curva de ${appName(state.app)}` : "Curva del ventilador (global)"}>
+      {state.app > 0 && <PanelSectionRow><ToggleField label={`Curva propia para ${appName(state.app)}`}
+        checked={state.has_profile} disabled={busy || offline}
+        description={state.has_profile ? "Se usa mientras este juego esté abierto. Al cerrarlo vuelve la curva global."
+          : "Crea una copia de la curva global solo para este juego."}
+        onChange={value => void action(() => setProfile(value))} /></PanelSectionRow>}
+      <PanelSectionRow><CurveChart config={config} rpm={state.sample.rpm} temp={hottest(state.sample)} /></PanelSectionRow>
       <PanelSectionRow><SliderField label="Temperatura mínima (°C)" min={45} max={80} step={1}
         value={config.low} showValue disabled={busy} onChange={v => change("low", v)} /></PanelSectionRow>
       <PanelSectionRow><SliderField label="Temperatura máxima (°C)" min={50} max={85} step={1}
@@ -276,14 +284,18 @@ function Panel() {
         description="Una subida debe durar este tiempo para acelerar el ventilador (abrir una app, cargar un juego). 0 = sin filtro. Pasado el punto de 100 % responde al instante." /></PanelSectionRow>
       <PanelSectionRow><div style={{ fontSize: 13 }}>{invalid
         ? "La temperatura máxima debe superar a la mínima por al menos 4 °C, y la velocidad máxima no puede ser menor que la mínima."
-        : `Bajo ${config.low} °C decide SteamOS (puede apagar el ventilador). `
+        : `Sigue la temperatura más alta entre CPU y GPU. Bajo ${config.low} °C decide SteamOS (puede apagar el ventilador). `
           + `De ${config.low} a ${config.high} °C sube de ${config.min_speed} % a ${config.max_speed} %. `
-          + `Solo al pasar de ${config.high} °C llega al 100 % (a ${config.high + OVERSHOOT} °C).`}</div></PanelSectionRow>
+          + `Al pasar de ${config.high} °C sube poco a poco hasta el 100 % a ${config.high + OVERSHOOT} °C.`}</div></PanelSectionRow>
       <PanelSectionRow><ButtonItem layout="below" disabled={!unsaved || busy || invalid || offline}
         onClick={() => action(async () => { await saveSettings(config); setDraft(null); setMessage("Curva guardada."); })}>
         Guardar curva
       </ButtonItem></PanelSectionRow>
       {message && <PanelSectionRow>{message}</PanelSectionRow>}
+      {state.profiles.filter(id => id !== state.app).map(id => <PanelSectionRow key={id}>
+        <ButtonItem layout="below" disabled={busy || offline} onClick={() => action(() => deleteProfile(id))}>
+          Borrar perfil de {appName(id)}
+        </ButtonItem></PanelSectionRow>)}
     </PanelSection>
     <OverlaySection prefs={prefs} state={state} onChange={next => void updatePrefs(next)} />
     <PanelSection title="Diagnóstico">
