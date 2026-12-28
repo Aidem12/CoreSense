@@ -1,16 +1,22 @@
+import random
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
 from coresense.control import (
-    DEFAULTS, DOWN_RATE, FLOOR, UP_RATE, FanCurve, MAX_RPM, MIN_RPM, curve_percent, curve_rpm,
-    curve_start, outer_slope, saved_settings, settings,
+    CEILING, CUSTOM_UP, DEFAULTS, EASE_DOWN, FLOOR, FULL_UP, FanCurve, LANDING, MAX_RPM, MIN_RPM, MODES, aim, cap,
+    curve_percent, curve_rpm, curve_start, outer_slope, saved_settings, settings,
 )
 from coresense.platform_control import valid_lease
 
-# The range used on the Deck report: 60–75 °C.
-DECK = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80, "spike": 8, "outer_angle": 60}
+CUSTOM = {**DEFAULTS, "mode": "custom", "low": 60, "high": 75, "min_speed": 30, "max_speed": 70}
+ADAPTIVE = {name: {**DEFAULTS, "mode": name} for name in MODES}
+
+
+def valve(temp):
+    """Valve's LCD curve."""
+    return 0 if temp < 55 else min(MAX_RPM, 2.286 * temp ** 2 - 188.6 * temp + 5457)
 
 
 class Plant:
@@ -27,165 +33,173 @@ class Plant:
         return self.temp
 
 
-def settle(curve_config, watts, start_temp=60, start_rpm=7300, seconds=900):
-    plant = Plant(start_temp, watts)
-    ctl = FanCurve()
-    rpm = start_rpm
-    temps = []
+def play(config, watts, seconds=900, temp=55, rpm=2200, hint=None, noise=0.0):
+    """Play a game for a while. Returns temperatures, fan speeds and the controller."""
+    plant, ctl, rnd = Plant(temp, watts), FanCurve(), random.Random(3)
+    temps, speeds = [], []
     for t in range(seconds):
         temp = plant.step(max(rpm, 1))
-        rpm = ctl.update(temp, temp - 1, int(rpm), curve_config, t)
+        seen = temp + rnd.gauss(0, noise)
+        rpm = max(1500, valve(seen), ctl.update(seen, seen - 1, int(rpm), config, t, valve(seen), 7, hint))
         temps.append(temp)
-    return temps, rpm
+        speeds.append(rpm)
+    return temps, speeds, ctl
+
+
+def hold(ctl, temp, config, start, seconds, rpm=2400):
+    for t in range(start, start + seconds):
+        out = ctl.update(temp, temp - 2, rpm, config, t)
+    return out
 
 
 class SettingsTests(unittest.TestCase):
     def test_validation(self):
         self.assertEqual(settings(dict(DEFAULTS)), DEFAULTS)
-        for patch in ({"low": 40}, {"high": 62}, {"high": 86}, {"min_speed": 20}, {"max_speed": 25},
-                      {"max_speed": 101}, {"low": True}, {"min_speed": 50.5},
-                      {"spike": 21}, {"spike": -1}, {"spike": "8"},
+        for patch in ({"mode": "turbo"}, {"mode": None}, {"low": 40}, {"low": 71}, {"high": 59}, {"high": 76},
+                      {"min_speed": 20}, {"max_speed": 25}, {"max_speed": 101}, {"low": True},
+                      {"min_speed": 50.5}, {"spike": 21}, {"spike": -1}, {"spike": "8"},
                       {"outer_angle": 44}, {"outer_angle": 86}, {"outer_angle": 60.0}):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 settings({**DEFAULTS, **patch})
 
-    def test_previous_formats(self):
-        self.assertEqual(saved_settings({"low": 64, "high": 74}),
-                         {**DEFAULTS, "low": 64, "high": 74})
+    def test_curves_from_older_versions_become_the_custom_mode(self):
+        old = {"low": 60, "high": 72, "min_speed": 35, "max_speed": 85, "spike": 5, "outer_angle": 70}
+        self.assertEqual(saved_settings(old), {**old, "mode": "custom"})
+        four = {k: old[k] for k in ("low", "high", "min_speed", "max_speed")}
+        self.assertEqual(saved_settings(four), {**DEFAULTS, **four, "mode": "custom"})
+        # Limits above today's maximum come down to it, keeping the gap.
+        high = saved_settings({**old, "low": 78, "high": 85})
+        self.assertEqual((high["low"], high["high"], high["max_speed"]), (70, 75, 85))
+
+    def test_other_formats(self):
+        self.assertEqual(saved_settings({"low": 64, "high": 74}), {**DEFAULTS, "low": 64, "high": 74})
         self.assertEqual(saved_settings({"target": 63, "limit": 70}), DEFAULTS)
-        four = {"low": 62, "high": 76, "min_speed": 35, "max_speed": 85}
-        self.assertEqual(saved_settings(four), {**DEFAULTS, **four})
         self.assertEqual(saved_settings("broken"), DEFAULTS)
+        self.assertEqual(saved_settings({**DEFAULTS, "mode": "turbo"})["mode"], DEFAULTS["mode"])
 
 
-class CurveTests(unittest.TestCase):
-    def test_curve_points(self):
-        self.assertEqual(curve_rpm(60, DECK), MIN_RPM)        # 30 % = 2190, raised to the floor
-        self.assertAlmostEqual(curve_rpm(67.5, DECK), 0.55 * MAX_RPM)
-        self.assertAlmostEqual(curve_rpm(75, DECK), 0.80 * MAX_RPM)
-        slope = outer_slope(DECK)                            # 60° on the chart: ~6.9 % per °C
-        self.assertAlmostEqual(slope, 6.93, places=2)
-        self.assertAlmostEqual(curve_rpm(77, DECK), (80 + 2 * slope) / 100 * MAX_RPM)
-        self.assertEqual(curve_rpm(78, DECK), MAX_RPM)
-        self.assertEqual(curve_rpm(90, DECK), MAX_RPM)
+class AdaptiveTests(unittest.TestCase):
+    def test_cap_opens_gradually_from_the_limit_to_the_ceiling(self):
+        for config in ADAPTIVE.values():
+            for high in (60, 70, 75):
+                config = {**config, "high": high}
+                values = [cap(high + i * (CEILING - high) / 20, config) for i in range(21)]
+                self.assertEqual(cap(high - 5, config), MODES[config["mode"]]["cap"])
+                self.assertEqual(values[0], MODES[config["mode"]]["cap"])
+                self.assertAlmostEqual(values[-1], MAX_RPM)
+                self.assertTrue(all(0 < b - a < 420 for a, b in zip(values, values[1:])))
 
-    def test_three_parts_steeper_outside_the_range(self):
-        config = {**DECK, "min_speed": 50}
-        inside = (config["max_speed"] - config["min_speed"]) / (config["high"] - config["low"])
-        below = curve_percent(59, config) - curve_percent(58, config)
-        above = curve_percent(76, config) - curve_percent(75, config)
-        self.assertGreater(below, 2 * inside)
-        self.assertGreater(above, 2 * inside)
-        self.assertAlmostEqual(curve_percent(curve_start(config), config), FLOOR)
-        self.assertLess(curve_start(config), 58)
-        steeper = {**config, "outer_angle": 80}
-        self.assertGreater(curve_start(steeper), curve_start(config))
-        self.assertGreater(curve_percent(76, steeper), curve_percent(76, config))
-        self.assertEqual(curve_start(DECK), DECK["low"])   # 30 % is already the floor
+    def test_holds_the_temperature_inside_the_range(self):
+        for name, config in ADAPTIVE.items():
+            temps, speeds, _ = play(config, watts=17)
+            with self.subTest(mode=name):
+                self.assertLess(max(temps[-300:]), config["high"])
+                self.assertLess(max(speeds[-300:]) - min(speeds[-300:]), 300)   # steady, not pulsing
+                self.assertLessEqual(max(speeds[-300:]), MODES[name]["cap"] + 1)
 
-    def test_lower_part_slows_down_then_valve_decides(self):
-        config = {**DECK, "min_speed": 50, "spike": 0}
+    def test_modes_trade_noise_for_temperature(self):
+        quiet, normal, loud = (play(ADAPTIVE[m], watts=20) for m in ("silent", "normal", "loud"))
+        self.assertLess(quiet[1][-1], normal[1][-1])
+        self.assertLess(normal[1][-1], loud[1][-1])
+        self.assertGreater(quiet[0][-1], normal[0][-1])
+        self.assertGreater(normal[0][-1], loud[0][-1])
+
+    def test_adapts_to_each_game(self):
+        light, heavy = (play(ADAPTIVE["normal"], watts=w)[2] for w in (17, 21))
+        self.assertGreater(heavy.hold, light.hold + 300)
+
+    def test_remembered_speed_avoids_the_first_overshoot(self):
+        config = ADAPTIVE["normal"]
+        temps, _, ctl = play(config, watts=22)
+        again, _, _ = play(config, watts=22, hint=round(ctl.hold))
+        over = [sum(max(0, t - aim(config) - 1) for t in run[:300]) for run in (temps, again)]
+        self.assertGreater(over[0], 20)
+        self.assertLess(over[1], over[0] / 2)
+
+    def test_no_sudden_change_anywhere(self):
+        """The fan never lurches on its own, whatever the temperature does."""
+        for name, config in {**ADAPTIVE, "custom": CUSTOM}.items():
+            ctl, last, rnd = FanCurve(), None, random.Random(1)
+            for t in range(1200):
+                temp = min(88.0, 62 + (t // 60 * 7) % 25 + rnd.gauss(0, 1))
+                rpm = ctl.update(temp, temp, last or 2400, config, t)
+                if last:
+                    self.assertLessEqual(abs(rpm - last), 91, name)
+                last = rpm or last
+
+    def test_heavy_load_reaches_full_speed_at_the_ceiling(self):
+        for config in (*ADAPTIVE.values(), CUSTOM):
+            temps, speeds, ctl = play(config, watts=40)
+            self.assertGreater(temps[-1], CEILING)
+            self.assertTrue(ctl.full)
+            self.assertEqual(round(speeds[-1]), MAX_RPM)
+
+    def test_full_speed_needs_a_sustained_temperature_or_a_critical_one(self):
+        config = ADAPTIVE["normal"]
         ctl = FanCurve()
-        for t in range(60):
-            rpm = ctl.update(60, 58, 3650, config, t)
-        self.assertAlmostEqual(rpm, 0.5 * MAX_RPM, delta=60)
-        for t in range(60, 90):
-            rpm = ctl.update(58.5, 58, 3650, config, t)
-        self.assertAlmostEqual(rpm, curve_rpm(58.5, config), delta=150)
-        self.assertLess(rpm, 0.5 * MAX_RPM - 500)
-        for t in range(90, 150):
-            rpm = ctl.update(curve_start(config) - 5, 50, 2300, config, t)
-        self.assertEqual(rpm, 0)
-
-    def test_full_speed_only_past_the_maximum(self):
-        # Deck report: 6000–7000 RPM at 68–70 °C with a 60–75 °C range.
-        for temp in (68, 70, 74):
-            self.assertLess(curve_rpm(temp, DECK), 0.8 * MAX_RPM + 1)
-        self.assertLess(curve_rpm(70, DECK), 5000)
-
-    def test_below_the_range_valve_decides_with_hysteresis(self):
+        hold(ctl, 70, config, 0, 60)
+        before = ctl.rpm
+        hold(ctl, 84, config, 60, 5)                  # a five second spike
+        self.assertFalse(ctl.full)
+        self.assertLess(ctl.rpm, before + 100)
+        hold(ctl, 84, config, 65, 30)
+        self.assertTrue(ctl.full)
+        self.assertLessEqual(ctl.rpm - before, 40 * FULL_UP)
+        hold(ctl, 70, config, 95, 40)
+        self.assertFalse(ctl.full)
         ctl = FanCurve()
-        self.assertEqual(ctl.update(45, 48, 0, DECK, 0), 0)
-        for t in range(1, 6):  # still inside the spike filter: Valve keeps deciding
-            self.assertEqual(ctl.update(62, 62, 2500, DECK, t), 0)
-        for t in range(6, 15):
-            rpm = ctl.update(62, 62, 2500, DECK, t)
-        self.assertGreaterEqual(rpm, MIN_RPM)
-        # Back just under the minimum: keeps the curve (no on/off pulsing) ...
-        for t in range(15, 40):
-            rpm = ctl.update(58.5, 58.5, 2500, DECK, t)
-        self.assertGreaterEqual(rpm, MIN_RPM)
-        # ... and releases once clearly below it.
-        for t in range(40, 70):
-            rpm = ctl.update(50, 50, 2500, DECK, t)
-        self.assertEqual(rpm, 0)
+        hold(ctl, 70, config, 0, 60)
+        before = ctl.rpm
+        ctl.update(92, 70, 2400, config, 60)
+        self.assertFalse(ctl.full)
+        ctl.update(92, 70, 2400, config, 61)
+        self.assertTrue(ctl.full)
+        self.assertGreater(ctl.rpm, before + 700)     # two critical readings do not wait
 
-    def test_rate_limits_and_deadband(self):
+    def test_stays_a_little_above_valve(self):
         ctl = FanCurve()
-        first = ctl.update(70, 70, 7000, DECK, 0)  # starts from the fan's current speed
-        self.assertEqual(first, 7000 - DOWN_RATE)
-        self.assertEqual(ctl.update(70, 70, 7000, DECK, 1), 7000 - 2 * DOWN_RATE)
+        for t in range(120):
+            rpm = ctl.update(62, 60, 3000, ADAPTIVE["normal"], t, 3000)
+        self.assertAlmostEqual(rpm, 3200, delta=130)
+
+    def test_below_the_start_valve_decides_with_hysteresis(self):
         ctl = FanCurve()
-        first = ctl.update(62, 62, 2200, DECK, 0)
-        second = ctl.update(80, 80, 2200, DECK, 1)  # smoothed rise, then capped rate
-        self.assertLessEqual(second - first, 1200)
-        steady = FanCurve()
-        values = [steady.update(67 + (t % 2) * 0.6, 67, 4000, DECK, t) for t in range(60)]
-        self.assertLessEqual(max(values[20:]) - min(values[20:]), 300)  # no pulsing on noise
+        config = ADAPTIVE["normal"]
+        self.assertEqual(ctl.update(45, 48, 0, config, 0), 0)
+        self.assertGreaterEqual(hold(ctl, 60, config, 1, 40), MIN_RPM)
+        self.assertGreaterEqual(hold(ctl, 53.5, config, 41, 40), MIN_RPM)   # no on/off pulsing
+        self.assertEqual(hold(ctl, 48, config, 81, 40), 0)
 
-    def test_brief_spike_is_ignored(self):
-        # Deck report: opening Chrome took the CPU to 70 °C for a few seconds.
+    def test_slows_down_before_leaving_the_fan_to_valve(self):
+        for config in (*ADAPTIVE.values(), CUSTOM):
+            ctl = FanCurve()
+            last = hold(ctl, 78, config, 0, 60, rpm=4500)
+            self.assertGreater(last, 4000)
+            for t in range(60, 260):
+                rpm = ctl.update(45, 45, 2400, config, t)
+                if not rpm:
+                    break
+                self.assertLessEqual(last - rpm, LANDING + 1)
+                last = rpm
+            self.assertEqual(rpm, 0)
+            self.assertLess(last, MIN_RPM + LANDING + 1)
+        # Valve asking for as much or more takes over at once.
         ctl = FanCurve()
-        values = [ctl.update(t_cpu, 52, 2400, DECK, t)
-                  for t, t_cpu in enumerate([62] * 10 + [70] * 5 + [62] * 10)]
-        self.assertLessEqual(max(values), min(values) + DOWN_RATE)
-        unfiltered = FanCurve()
-        no_filter = {**DECK, "spike": 0}
-        raw = [unfiltered.update(t_cpu, 52, 2400, no_filter, t)
-               for t, t_cpu in enumerate([62] * 10 + [70] * 5 + [62] * 10)]
-        self.assertGreater(max(raw), max(values) + 500)
+        hold(ctl, 74, CUSTOM, 0, 60)
+        ctl.engaged = False
+        self.assertEqual(ctl._land(ctl.rpm, 1), 0)
 
-    def test_sustained_rise_counts_after_the_filter(self):
-        ctl = FanCurve()
-        values = [ctl.update(70, 60, 2400, DECK, t) for t in range(30)]
-        self.assertGreater(values[-1], curve_rpm(69, DECK))
+    def test_a_brief_lighter_scene_hardly_slows_the_fan(self):
+        for name, config in ADAPTIVE.items():
+            ctl = FanCurve()
+            before = hold(ctl, aim(config) + 1, config, 0, 400, rpm=4400)
+            brief = hold(ctl, config["low"] + 2, config, 400, 45)
+            self.assertLess(before - brief, 45 * EASE_DOWN + 1, name)
+            self.assertLess(hold(ctl, config["low"] + 2, config, 445, 600), brief - 500, name)   # it does if it lasts
 
-    def test_past_the_full_speed_point_counts_at_once(self):
-        ctl = FanCurve()
-        ctl.update(62, 60, 2400, DECK, 0)
-        self.assertGreater(ctl.update(82, 60, 2400, DECK, 1), 2400 + 500)
-
-    def test_follows_the_hottest_chip(self):
-        ctl = FanCurve()
-        config = {**DECK, "spike": 0}
-        for t in range(60):
-            rpm = ctl.update(64, 70, 2400, config, t)
-        self.assertAlmostEqual(rpm, curve_rpm(70, config), delta=60)
-
-    def test_past_the_maximum_climbs_progressively(self):
-        ctl = FanCurve()
-        config = {**DECK, "spike": 0}
-        for t in range(40):
-            rpm = ctl.update(75, 70, 5000, config, t)
-        self.assertAlmostEqual(rpm, 0.8 * MAX_RPM, delta=60)
-        steps = [ctl.update(76.5, 70, 5840, config, t) for t in range(40, 50)]
-        increases = [b - a for a, b in zip([rpm] + steps, steps)]
-        self.assertTrue(all(0 <= step <= UP_RATE for step in increases))
-        self.assertAlmostEqual(steps[-1], curve_rpm(76.5, config), delta=60)
-        self.assertLess(steps[-1], MAX_RPM)
-
-    def test_settles_on_the_curve_without_oscillating(self):
-        temps, rpm = settle(DECK, watts=15)
-        last = temps[-300:]
-        self.assertLess(max(last) - min(last), 1.0)
-        self.assertLess(max(last), DECK["high"])
-        self.assertAlmostEqual(rpm, curve_rpm(last[-1], DECK), delta=150)
-        self.assertLess(rpm, 0.8 * MAX_RPM)
-
-    def test_heavy_load_uses_full_speed_past_the_maximum(self):
-        temps, rpm = settle(DECK, watts=40, start_rpm=3000)
-        self.assertGreater(temps[-1], DECK["high"])
-        self.assertGreater(rpm, 0.8 * MAX_RPM)
+    def test_beta_is_loud_with_a_lower_cap(self):
+        self.assertEqual({**MODES["beta"], "cap": MODES["loud"]["cap"]}, MODES["loud"])
+        self.assertLess(MODES["beta"]["cap"], MODES["loud"]["cap"])
 
     def test_invalid_telemetry_and_gaps(self):
         for bad in (None, -1, float("nan"), 115):
@@ -196,6 +210,47 @@ class CurveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ctl.update(63, 63, 3000, DEFAULTS, 12)
 
+
+class CustomCurveTests(unittest.TestCase):
+    def test_curve_points(self):
+        self.assertEqual(curve_rpm(60, CUSTOM), MIN_RPM)        # 30 % = 2190, raised to the floor
+        self.assertAlmostEqual(curve_rpm(67.5, CUSTOM), 0.5 * MAX_RPM)
+        self.assertAlmostEqual(curve_rpm(75, CUSTOM), 0.7 * MAX_RPM)
+        self.assertAlmostEqual(curve_rpm(77.5, CUSTOM), 0.85 * MAX_RPM)
+        self.assertEqual(curve_rpm(CEILING, CUSTOM), MAX_RPM)
+        self.assertEqual(curve_rpm(90, CUSTOM), MAX_RPM)
+
+    def test_steeper_below_the_start(self):
+        config = {**CUSTOM, "min_speed": 50}
+        self.assertAlmostEqual(curve_percent(59, config), 50 - outer_slope(config))
+        self.assertAlmostEqual(curve_percent(curve_start(config), config), FLOOR)
+        self.assertGreater(curve_start({**config, "outer_angle": 80}), curve_start(config))
+        self.assertEqual(curve_start(CUSTOM), CUSTOM["low"])   # 30 % is already the floor
+
+    def test_settles_on_the_curve(self):
+        temps, speeds, _ = play(CUSTOM, watts=19)
+        self.assertLess(max(temps[-300:]) - min(temps[-300:]), 1.0)
+        self.assertAlmostEqual(speeds[-1], curve_rpm(temps[-1], CUSTOM), delta=150)
+
+    def test_brief_spike_is_ignored(self):
+        def rise(config, seconds):
+            ctl = FanCurve()
+            base = hold(ctl, 64, config, 0, 60)
+            values = [ctl.update(74 if t < seconds else 64, 52, 2400, config, 60 + t) for t in range(40)]
+            return max(values) - base
+        self.assertLess(rise(CUSTOM, CUSTOM["spike"] - 1), 60)
+        self.assertGreater(rise({**CUSTOM, "spike": 0}, 7), 200)
+        self.assertGreater(rise(CUSTOM, 30), 300)
+
+    def test_follows_the_hottest_chip_progressively(self):
+        ctl = FanCurve()
+        config = {**CUSTOM, "spike": 0}
+        values = [ctl.update(64, 72, 2400, config, t) for t in range(90)]
+        self.assertAlmostEqual(values[-1], curve_rpm(72, config), delta=130)
+        self.assertTrue(all(b - a <= CUSTOM_UP + 1 for a, b in zip(values, values[1:])))
+
+
+class LeaseTests(unittest.TestCase):
     def test_lease_rejects_stale_future_and_previous_sessions(self):
         lease = {"session": "a", "time": 10}
         self.assertTrue(valid_lease(lease, "a", 15))

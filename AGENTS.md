@@ -22,23 +22,24 @@ Guide for agents working on CoreSense.
 - `main.py`: Decky backend. Loop every second: availability checks, heartbeat of the fan session, automatic re-engage while the user wants control, overlay sync.
 - `py_modules/coresense/`
   - `hardware.py`: sensors (hwmon), LCD interface checks, TDP (`amdgpu/power1_cap`).
-  - `control.py`: thermal settings and the adaptive RPM floor.
+  - `control.py`: fan modes, thermal settings and the adaptive RPM floor.
   - `platform_control.py`: systemd helpers, availability reasons (`PERMANENT` ones disable the toggle), journal, emergency restore.
   - `session.py`: handover to the systemd agent (lease, timer, guard).
   - `prefs.py`: panel preferences (`auto_start`, overlay), stored in `preferences.json`.
-  - `games.py`: running game detection (`/proc`) and per-game curves (`profiles.json`).
+  - `games.py`: running game detection (`/proc`), per-game settings (`profiles.json`) and the speed learned for each game (`learned.json`).
+  - `record.py`: local record of each game (`partidas.csv` in the plugin log folder, one line per second, at most two 3 MB files), its summary and the export to Downloads.
   - `overlay.py`: finds mangoapp's `MANGOHUD_CONFIGFILE`, writes the CoreSense config in place and restores Steam's.
 - `systemd/`: agent and units copied to `/run` (`coresense-fan.service`, `coresense-restore.service`, `coresense-restore.timer`).
-- `src/index.tsx`: panel.
+- `src/`: panel. `index.tsx` (polling, tabs, toasts), `status.tsx`, `curve.tsx`, `overlay.tsx`, `ui.tsx` (controls, fan), `styles.ts`, `api.ts` (types, backend calls and the shapes drawn on the chart, which mirror `control.py`).
 - `tools/package.py`: builds `out/CoreSense-v<version>.zip`.
 
 ## Backend API
 
-`get_state`, `save_settings`, `set_profile(bool)`, `delete_profile(appid)`, `save_preferences`, `set_enabled(bool)`, `recover`, `get_log`.
+`get_state`, `save_settings`, `set_profile(bool)`, `delete_profile(appid)`, `save_preferences`, `set_enabled(bool)`, `recover`, `get_log`, `get_games`, `export_games`.
 
 ## Backend events
 
-`curve_changed(app, previous, has_profile, low, high)`: emitted when the running game changes while fan control is on.
+`curve_changed(app, previous, has_profile, low, high, mode)`: emitted when the running game changes while fan control is on.
 
 ## Validation
 

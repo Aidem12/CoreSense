@@ -1,88 +1,146 @@
 import json
 import math
 import os
+import statistics
 import tempfile
 from collections import deque
 from pathlib import Path
 
-# Temperature range (°C), the fan speed (% of MAX_RPM) wanted at each end of it, how long
-# a rise must last to count (s) and the angle of the curve outside the range (degrees, as
-# drawn on the panel chart). The curve follows the hottest of CPU and GPU.
-DEFAULTS = {"low": 60, "high": 75, "min_speed": 30, "max_speed": 80, "spike": 8, "outer_angle": 60}
-SPIKE_MAX = 20
-ANGLE_RANGE = (45, 85)
-CHART_RATIO = 4      # the panel chart draws 1 °C as wide as 4 % is tall
-LOW_RANGE = (45, 80)
-HIGH_MAX = 85
-MIN_GAP = 4
 MIN_RPM = 2200
 MAX_RPM = 7300
 FLOOR = MIN_RPM * 100 / MAX_RPM  # % below which Valve decides (the fan may stop)
-RELEASE = 3          # °C below the curve's start where Valve decides alone again
-EMERGENCY = 5        # °C above the maximum: spikes count at once and the fan climbs faster
-UP_RATE = 300        # RPM per second: progressive, also past the maximum
-UP_RATE_EMERGENCY = 800  # RPM per second from maximum + EMERGENCY
-DOWN_RATE = 150      # RPM per second
-DOWN_DEADBAND = 100  # RPM: ignore smaller reductions so the fan does not pulse
+CEILING = 80         # °C: every mode reaches full speed here
+CRITICAL = 90        # °C: two readings in a row ask for full speed without waiting
+
+# Adaptive modes. The user picks the start and limit temperatures; the mode decides the rest.
+#   aim: where between start and limit the temperature is held (0–1)
+#   cap: RPM not exceeded up to the limit. From there it opens gradually to MAX_RPM at CEILING
+#   up, down: RPM per second (while the game is running and below the cap, EASE_DOWN)
+#   margin: RPM kept above Valve's own demand, so its changes are not heard
+#   boost: how much faster it learns the needed speed while above the limit
+MODES = {
+    "silent": {"aim": 0.90, "cap": 4500, "up": 30, "down": 25, "margin": 0, "boost": 2},
+    "normal": {"aim": 0.65, "cap": 5300, "up": 50, "down": 30, "margin": 200, "boost": 3},
+    "loud": {"aim": 0.35, "cap": 6300, "up": 90, "down": 40, "margin": 300, "boost": 3},
+    # "Fuerte" on the panel: "loud" with a lower cap, below 6000 RPM.
+    "beta": {"aim": 0.35, "cap": 5800, "up": 90, "down": 40, "margin": 300, "boost": 3},
+}
+CUSTOM = "custom"    # the user's own curve: the four last settings below
+
+# Temperatures in °C. Only for the custom curve: fan speed (% of MAX_RPM) at each of them,
+# how long a spike may last without being heard (s) and the angle of the curve below the
+# start (degrees, as drawn on the panel chart). Everything follows the hottest of CPU and GPU.
+DEFAULTS = {"mode": "normal", "low": 55, "high": 75,
+            "min_speed": 30, "max_speed": 70, "spike": 8, "outer_angle": 60}
+SPIKE_MAX = 20
+ANGLE_RANGE = (45, 85)
+CHART_RATIO = 4      # the panel chart draws 1 °C as wide as 4 % is tall
+LOW_RANGE = (45, 70)
+HIGH_MAX = 75        # leaves 5 °C to contain the temperature before CEILING
+MIN_GAP = 5
+RELEASE = 3          # °C below the start where Valve decides alone again
+
+WINDOW = 15          # s: median of the readings, so brief spikes are not heard
+SMOOTH = 4           # s
+DEADBAND = 1.0       # °C around the aim where the learned speed does not change
+KP = 60              # RPM per °C
+KI = 1.2             # RPM per °C and second
+APPROACH = 120       # s: how long a lighter scene must last before the fan really slows down
+EASE_DOWN = 8        # RPM per second
+LANDING = 60         # RPM per second on the way back to Valve, instead of stopping at once
+OUT_DEADBAND = 120   # RPM: smaller corrections are not worth hearing
+CUSTOM_UP = 60      # RPM per second
+CUSTOM_DOWN = 40
+FULL_UP = 80        # RPM per second once CEILING is reached
+CRITICAL_UP = 800
+FULL_RELEASE = 4     # °C below CEILING where full speed ends
 
 
 def settings(data):
     if not isinstance(data, dict) or set(data) != set(DEFAULTS):
-        raise ValueError("Se requieren temperaturas y velocidades")
-    if any(type(v) is not int for v in data.values()):
+        raise ValueError("Se requieren perfil, temperaturas y velocidades")
+    if data["mode"] != CUSTOM and data["mode"] not in MODES:
+        raise ValueError("Perfil de ventilación desconocido")
+    if any(type(v) is not int for k, v in data.items() if k != "mode"):
         raise ValueError("Usa números enteros")
     if not 0 <= data["spike"] <= SPIKE_MAX:
         raise ValueError(f"Filtro de picos de 0–{SPIKE_MAX} s")
     low, high, slow, fast = data["low"], data["high"], data["min_speed"], data["max_speed"]
     if not (LOW_RANGE[0] <= low <= LOW_RANGE[1] and low + MIN_GAP <= high <= HIGH_MAX):
-        raise ValueError(f"Mínima de {LOW_RANGE[0]}–{LOW_RANGE[1]} °C y máxima al menos "
+        raise ValueError(f"Inicio de {LOW_RANGE[0]}–{LOW_RANGE[1]} °C y límite al menos "
                          f"{MIN_GAP} °C superior, hasta {HIGH_MAX} °C")
     if not (30 <= slow <= 90 and slow <= fast <= 100):
-        raise ValueError("Velocidad mínima de 30–90 % y máxima igual o superior, hasta 100 %")
+        raise ValueError("Velocidad inicial de 30–90 % y velocidad en el límite igual o superior, hasta 100 %")
     if not ANGLE_RANGE[0] <= data["outer_angle"] <= ANGLE_RANGE[1]:
         raise ValueError(f"Inclinación fuera del rango de {ANGLE_RANGE[0]}–{ANGLE_RANGE[1]}°")
     return dict(data)
 
 
 def saved_settings(data):
-    """Read stored settings; older formats keep what is still valid and take defaults for the rest."""
+    """Read stored settings. A curve from an older version becomes the custom mode, with its
+    temperatures brought inside today's range; what is not valid takes the default."""
     try:
         return settings(data)
     except ValueError:
         pass
-    if isinstance(data, dict):
-        known = {k: v for k, v in data.items() if k in DEFAULTS}
-        for keep in (known, {k: known[k] for k in ("low", "high") if k in known}):
-            try:
-                return settings({**DEFAULTS, **keep})
-            except ValueError:
-                pass
+    if not isinstance(data, dict):
+        return DEFAULTS.copy()
+    known = {k: v for k, v in data.items() if k in DEFAULTS}
+    if "mode" not in known and "min_speed" in known:
+        known["mode"] = CUSTOM
+    if all(type(known.get(k)) is int for k in ("low", "high")):
+        known["high"] = max(LOW_RANGE[0] + MIN_GAP, min(HIGH_MAX, known["high"]))
+        known["low"] = max(LOW_RANGE[0], min(LOW_RANGE[1], known["high"] - MIN_GAP, known["low"]))
+    for keep in (known, {k: known[k] for k in ("low", "high") if k in known}):
+        try:
+            return settings({**DEFAULTS, **keep})
+        except ValueError:
+            pass
     return DEFAULTS.copy()
 
 
+def aim(config):
+    """Temperature an adaptive mode tries to hold; None for the custom curve."""
+    mode = MODES.get(config["mode"])
+    return config["low"] + mode["aim"] * (config["high"] - config["low"]) if mode else None
+
+
+def cap(temp, config):
+    """Highest RPM an adaptive mode asks for: fixed up to the limit, then opening
+    gradually, slowly at first when there is room, up to full speed at CEILING."""
+    limit = MODES[config["mode"]]["cap"]
+    if temp <= config["high"]:
+        return float(limit)
+    room = CEILING - config["high"]
+    shape = 1 + min(1.0, (room - 5) / 5) / 2
+    return limit + (MAX_RPM - limit) * min(1.0, (temp - config["high"]) / room) ** shape
+
+
 def outer_slope(config):
-    """% per °C of the curve below the minimum and above the maximum."""
+    """% per °C of the custom curve below the start."""
     return math.tan(math.radians(config["outer_angle"])) * CHART_RATIO
 
 
 def curve_start(config):
-    """Temperature where the lower part of the curve reaches the fan's floor."""
+    """Temperature from which CoreSense asks for a speed."""
+    if config["mode"] != CUSTOM:
+        return config["low"]
     return config["low"] - max(0.0, config["min_speed"] - FLOOR) / outer_slope(config)
 
 
 def curve_percent(temp, config):
-    """The curve in three parts: steep below the minimum, the user's line inside the range,
-    steep again above the maximum up to 100 %."""
+    """The custom curve in three parts: steep below the start, the user's line up to the
+    limit, and from there a straight line to 100 % at CEILING."""
     low, high, slow, fast = config["low"], config["high"], config["min_speed"], config["max_speed"]
     if temp < low:
         return slow - outer_slope(config) * (low - temp)
     if temp <= high:
         return slow + (fast - slow) * (temp - low) / (high - low)
-    return min(100.0, fast + outer_slope(config) * (temp - high))
+    return min(100.0, fast + (100 - fast) * (temp - high) / (CEILING - high))
 
 
 def curve_rpm(temp, config):
-    """Fan speed the user asked for at this temperature (only meaningful from curve_start up)."""
+    """Fan speed of the custom curve (only meaningful from curve_start up)."""
     return max(MIN_RPM, min(MAX_RPM, curve_percent(temp, config) / 100 * MAX_RPM))
 
 
@@ -104,33 +162,79 @@ def atomic_json(path, data):
 
 
 class FanCurve:
-    """Minimum RPM demand added to Valve's request, from the user's temperature curve.
+    """Minimum RPM demand added to Valve's request.
 
-    Returns 0 below the curve: Valve's own curve decides, so the fan can stop at idle.
-    Inside the range the speed follows a straight line from min_speed to max_speed; outside
-    it the line turns steeper (outer_angle), down to the fan's floor and up to 100 %.
-    Changes are rate limited (faster up than down) on a smoothed temperature.
+    Returns 0 below the start temperature, once it has slowed down: Valve's own curve
+    decides, so the fan can stop.
 
-    Brief spikes (an app or game loading) are ignored: a rise only counts once it has
-    lasted `spike` seconds (the lowest reading of that window is used). Readings at or
-    from maximum + EMERGENCY always count at once. Valve's own curve keeps running below.
+    The adaptive modes hold a temperature inside the user's range by learning the speed each
+    game needs (`hold`) instead of following a fixed curve. The learned speed moves slowly
+    and never past the mode's cap, which only opens above the limit.
+
+    Both kinds use the median of the last seconds, so opening an app or loading a level is
+    not heard, and both ask for full speed once the temperature stays at CEILING.
     """
     def __init__(self):
         self.last = None
         self.smooth = None
+        self.slow = None     # the same temperature over minutes
+        self.native = 0.0
         self.engaged = False
-        self.rpm = 0.0
+        self.full = False
+        self.critical = 0
+        self.rpm = None      # what CoreSense asks for
+        self.hold = None     # learned speed
+        self.app = None
         self.window = deque()
 
-    def filtered(self, value, config, now):
-        self.window.append((now, value))
-        while self.window and self.window[0][0] < now - config["spike"]:
+    def _filter(self, value, native, config, now, dt):
+        span = 2 * config["spike"] if config["mode"] == CUSTOM else WINDOW
+        self.window.append((now, value, native))
+        while self.window[0][0] <= now - span and len(self.window) > 1:
             self.window.popleft()
-        if value >= config["high"] + EMERGENCY:
-            return value
-        return min(v for _, v in self.window)
+        middle = statistics.median(v for _, v, _ in self.window)
+        weight = -math.expm1(-dt / SMOOTH)
+        if self.smooth is None:
+            self.smooth = middle
+        self.smooth += (middle - self.smooth) * weight
+        if self.slow is None:
+            self.slow = middle
+        self.slow += (middle - self.slow) * -math.expm1(-dt / APPROACH)
+        self.native = statistics.median(n for _, _, n in self.window)
 
-    def update(self, cpu, gpu, actual_rpm, config, now):
+    def _adaptive(self, config, dt):
+        mode, temp, target = MODES[config["mode"]], self.smooth, aim(config)
+        top = cap(temp, config)
+        error = temp - target
+        error = 0.0 if abs(error) < DEADBAND else error - math.copysign(DEADBAND, error)
+        self.hold = max(MIN_RPM, min(top, self.hold))
+        want = self.hold + KP * error
+        if not (want >= top and error > 0) and not (want <= MIN_RPM and error < 0):
+            self.hold += KI * error * dt * (mode["boost"] if temp > config["high"] else 1)
+        # Near the start there is little to cool: open up to the cap on the way to the aim.
+        # The slow temperature keeps it open through a brief lighter scene.
+        if temp < target:
+            way = (max(temp, self.slow) - config["low"]) / (target - config["low"])
+            top = MIN_RPM + (top - MIN_RPM) * min(1.0, max(0.0, way))
+        want = min(top, want)
+        if temp > config["high"] and want < top:
+            # The closer to CEILING, the less it waits for the learned speed.
+            want += (top - want) * min(1.0, (temp - config["high"]) / (CEILING - config["high"]))
+        if mode["margin"] and self.native:
+            want = max(want, self.native + mode["margin"])
+        easy = temp > config["low"] and self.rpm <= mode["cap"]
+        return want, mode["up"], EASE_DOWN if easy else mode["down"]
+
+    def _land(self, native, dt):
+        """Slow down to what Valve asks for before leaving the fan to it."""
+        if self.rpm is not None:
+            self.rpm -= LANDING * dt
+            if self.rpm <= max(MIN_RPM, native):
+                self.rpm = None
+        return round(self.rpm or 0)
+
+    def update(self, cpu, gpu, actual_rpm, config, now, native=0, app=0, hint=None):
+        """native: what Valve asks for now. app, hint: running game and the speed it needed last time."""
         if any(type(v) not in (int, float) or not math.isfinite(v) or not 0 < v < 115
                for v in (cpu, gpu)):
             raise ValueError("Sensor térmico no disponible")
@@ -138,31 +242,37 @@ class FanCurve:
             raise ValueError("Tacómetro no disponible")
         if self.last is not None and not 0 < now - self.last <= 8:
             raise ValueError("Muestreo interrumpido")
-        hot = self.filtered(max(cpu, gpu), config, now)
-        if self.last is None:
-            self.smooth = hot
-            dt = 1.0
-        else:
-            dt = now - self.last
-            # Follow rises sooner than drops; both smoothed so one-second spikes do not move the fan.
-            tau = 2 if hot > self.smooth else 4
-            self.smooth += (hot - self.smooth) * -math.expm1(-dt / tau)
+        dt = 1.0 if self.last is None else now - self.last
         self.last = now
+        hot = max(cpu, gpu)
+        self._filter(hot, native, config, now, dt)
+        if app != self.app:
+            self.app = app
+            if type(hint) is int:
+                self.hold = float(hint)
+        self.critical = self.critical + 1 if hot >= CRITICAL else 0
+        if self.smooth >= CEILING or self.critical >= 2:
+            self.full = True
+        elif self.smooth < CEILING - FULL_RELEASE and hot < CRITICAL:
+            self.full = False
         start = curve_start(config)
-        if self.smooth >= start:
+        if self.smooth >= start or self.full:
             self.engaged = True
         elif self.smooth < start - RELEASE:
             self.engaged = False
         if not self.engaged:
-            self.rpm = 0.0
-            return 0
-        target = curve_rpm(self.smooth, config)
-        if self.rpm < MIN_RPM:
-            # Start from what the fan already does, never below the curve's floor.
-            self.rpm = max(MIN_RPM, min(MAX_RPM, actual_rpm))
-        if target > self.rpm:
-            rate = UP_RATE_EMERGENCY if self.smooth >= config["high"] + EMERGENCY else UP_RATE
-            self.rpm = min(target, self.rpm + rate * dt)
-        elif target < self.rpm - DOWN_DEADBAND:
-            self.rpm = max(target, self.rpm - DOWN_RATE * dt)
+            return self._land(native, dt)
+        if self.rpm is None:
+            self.rpm = float(max(MIN_RPM, min(MAX_RPM, actual_rpm)))  # from what the fan already does
+        if self.hold is None:
+            self.hold = self.rpm
+        if config["mode"] == CUSTOM:
+            want, up, down = curve_rpm(self.smooth, config), CUSTOM_UP, CUSTOM_DOWN
+        else:
+            want, up, down = self._adaptive(config, dt)
+        if self.full:
+            want, up = MAX_RPM, CRITICAL_UP if self.critical >= 2 else FULL_UP
+        want = max(MIN_RPM, min(MAX_RPM, want))
+        if abs(want - self.rpm) > OUT_DEADBAND or want == MAX_RPM:
+            self.rpm += max(-down * dt, min(up * dt, want - self.rpm))
         return round(self.rpm)

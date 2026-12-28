@@ -79,6 +79,35 @@ class OverlayTests(unittest.TestCase):
         again.restore()
         self.assertEqual(self.config.read_text(), STEAM_LEVEL_2)
 
+    def test_searches_processes_only_when_needed(self):
+        scans = []
+        real, overlay = self.proc, self.overlay
+
+        class Proc:
+            def iterdir(self):
+                scans.append(1)
+                return real.iterdir()
+
+        overlay.proc = Proc()
+        off = {**self.prefs, "enabled": False}
+        (real / "77/comm").write_text("bash\n")
+        for _ in range(30):                       # mangoapp missing: every 10 s, not every second
+            overlay.sync(self.prefs, 15)
+            self.clock.now += 1
+        self.assertEqual(len(scans), 3)
+        (real / "77/comm").write_text("mangoapp\n")
+        self.clock.now += 10
+        self.assertTrue(overlay.sync(self.prefs, 15))
+        overlay.sync(off, 15)
+        self.assertEqual(self.config.read_text(), STEAM_LEVEL_2)
+        scans.clear()
+        for _ in range(60):                       # off and restored: nothing to look for
+            overlay.sync(off, 15)
+            self.clock.now += 1
+        self.assertEqual(scans, [])
+        self.assertTrue(overlay.sync(self.prefs, 15))   # on again: applied at once
+        self.assertTrue(self.config.read_text().startswith(MARK))
+
     def test_without_mangoapp_nothing_is_written(self):
         (self.proc / "77/comm").write_text("bash\n")
         self.assertFalse(self.overlay.sync(self.prefs, 15))

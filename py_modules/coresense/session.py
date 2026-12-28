@@ -49,11 +49,16 @@ def install_runtime_file(source, dest, mode=0o600):
         tmp.unlink(missing_ok=True)
 
 
+class Suspended(RuntimeError):
+    """The console slept during the session. Expected: control is simply taken again."""
+
+
 class Session:
     def __init__(self, plugin_dir):
         self.plugin_dir = Path(plugin_dir)
         self.key = None
         self.started = 0
+        self.awake = {}       # tells a sleep apart from a controller that stopped answering
         self.confirmed = False
 
     def prepare(self, hw):
@@ -94,7 +99,7 @@ class Session:
         if prop(RESTORE, "Result") != "success":
             raise RuntimeError("La comprobación del servicio de recuperación falló")
 
-    def begin(self, hw, config):
+    def begin(self, hw, config, app=0, hint=None):
         if self.key is not None:
             raise RuntimeError("La sesión ya está iniciada")
         if not hw.lcd_interface():
@@ -116,25 +121,28 @@ class Session:
                     raise RuntimeError("SteamOS dejó de controlar el ventilador")
                 atomic_json(RUN / "handover.json", {"session": self.key})
                 self.started = boot()
-                atomic_json(RUN / "lease.json", {"session": self.key, "time": self.started,
-                                                "sleep_offset": self.started - time.monotonic(),
-                                                "settings": config})
+                self.awake = {"sleep_offset": self.started - time.monotonic()}
+                atomic_json(RUN / "lease.json", {"session": self.key, "time": self.started, **self.awake,
+                                                "settings": config, "app": app, "hint": hint})
                 ctl("start", "--no-block", GUARD)
         except BaseException:
             if self.key is not None:
                 self.end()
             raise
 
-    def heartbeat(self, config):
+    def heartbeat(self, config, app=0, hint=None):
         with lease_lock():
             previous = receipt("lease.json")
             now = boot()
             if not valid_lease(previous, self.key, now) or not same_awake_period(previous, now):
                 raise RuntimeError("Caducó o se revocó el permiso de control")
-            atomic_json(RUN / "lease.json", {**previous, "time": now, "settings": config})
+            atomic_json(RUN / "lease.json", {**previous, "time": now, "settings": config,
+                                            "app": app, "hint": hint})
 
-    def tick(self, config):
+    def tick(self, config, app=0, hint=None):
         now = boot()
+        if self.awake and not same_awake_period(self.awake, now):
+            raise Suspended("La consola estuvo en suspensión")
         status = receipt("status.json")
         if status.get("session") == self.key and 0 <= now - status["time"] <= 8:
             if not self.confirmed and prop(GUARD, "WatchdogUSec") in ("", "0", "infinity"):
@@ -142,7 +150,7 @@ class Session:
             self.confirmed = True
         elif self.confirmed or now - self.started > 12:
             raise RuntimeError("Se perdió la respuesta del controlador. Recuperando SteamOS.")
-        self.heartbeat(config)
+        self.heartbeat(config, app, hint)
         return status if self.confirmed else {}
 
     def end(self):
