@@ -78,6 +78,7 @@ class Overlay:
         self.checked = None
         self.steam = self._read(self.backup)
         self.active = False
+        self.idle = False    # overlay off and Steam's level already given back
 
     @staticmethod
     def _read(path):
@@ -89,8 +90,9 @@ class Overlay:
     def locate(self):
         """Find the config file of the running mangoapp, if any."""
         now = self.clock()
-        if self.checked is not None and now - self.checked < LOCATE_EVERY and self.path and self.path.is_file():
-            return self.path
+        if self.checked is not None and now - self.checked < LOCATE_EVERY:
+            if self.path is None or self.path.is_file():
+                return self.path
         self.checked = now
         self.path = None
         for entry in self.proc.iterdir():
@@ -121,6 +123,12 @@ class Overlay:
 
     def sync(self, overlay, tdp):
         """Apply or remove the plugin overlay. Returns whether mangoapp was found."""
+        if overlay["enabled"]:
+            if self.idle:
+                self.checked = None  # just turned on: look for mangoapp now
+            self.idle = False
+        elif self.idle:
+            return self.path is not None
         path = self.locate()
         if path is None:
             self.active = False
@@ -137,6 +145,7 @@ class Overlay:
             self.active = True
         else:
             self.restore()
+            self.idle = True
         return True
 
     def restore(self):

@@ -145,7 +145,8 @@ def run():
             raise RuntimeError("Cambió el ventilador o su interfaz")
         sample = hw.sample()
         floor = demand.update(sample["cpu"], sample["gpu"], sample["rpm"],
-                              settings(lease["settings"]), now)
+                              settings(lease["settings"]), now, native_rpm,
+                              lease.get("app", 0), lease.get("hint"))
         # A stopped fan is expected after Valve's own idle request (below MIN_RPM).
         if last_command >= MIN_RPM and sample["rpm"] < max(1000, last_command * 0.55):
             if stalled_since is None:
@@ -165,10 +166,12 @@ def run():
 
             valve.open = stage
             try:
-                native_set(fan, max(native_rpm, floor))
+                native_set(fan, native_rpm)
             finally:
                 del valve.open
-            command = int(pending.getvalue())
+            # Valve's hysteresis keeps up to 700 RPM of excess on the way down: it applies to
+            # Valve's demand only, not to CoreSense's, which is already steady.
+            command = max(int(pending.getvalue()), floor)
         # floor 0: below the user's range Valve decides alone, including its idle stop.
         if not (MIN_RPM if floor else 0) <= command <= MAX_RPM:
             raise RuntimeError("Demanda de Valve fuera del rango de control")
@@ -188,7 +191,9 @@ def run():
                 os.close(fd)
         last_command = command
         atomic_json(RUN / "status.json", {"session": session, "time": now,
-                                         "floor": floor, "command": int(fan.fc_speed)})
+                                         "floor": floor, "command": command, "app": demand.app,
+                                         "full": demand.full,
+                                         "hold": round(demand.hold) if demand.hold else None})
         notify("WATCHDOG=1")
 
     valve.Fan.set_speed = set_speed

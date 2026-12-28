@@ -60,6 +60,12 @@ class Hardware:
         value = number(gpus[0] / "power1_cap", 1_000_000, 1, 100) if len(gpus) == 1 else None
         return round(value) if value is not None else None
 
+    def power(self):
+        """Watts the APU is drawing."""
+        gpus = self.groups.get("amdgpu", [])
+        value = number(gpus[0] / "power1_average", 1_000_000, 0, 100) if len(gpus) == 1 else None
+        return round(value, 1) if value is not None else None
+
     def native_inputs_ready(self):
         # These are also needed by the supported Valve LCD profiles (including SSD cooling).
         for name, leaf, scale, low, high in (

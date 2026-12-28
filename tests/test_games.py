@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
 from coresense.control import DEFAULTS
-from coresense.games import load_profiles, running_app, save_profiles
+from coresense.games import Memory, load_profiles, running_app, save_profiles
 
 
 class GamesTests(unittest.TestCase):
@@ -38,8 +38,30 @@ class GamesTests(unittest.TestCase):
         self.assertEqual(load_profiles(path), {"570": DEFAULTS})
         path.write_text('{"570": {"low": 1}, "abc": {}, "620": ' + __import__("json").dumps(DEFAULTS) + '}')
         self.assertEqual(load_profiles(path), {"620": DEFAULTS})
-        older = {k: v for k, v in DEFAULTS.items() if k != "outer_angle"} | {"low": 55}
+        older = {k: v for k, v in DEFAULTS.items() if k not in ("outer_angle", "mode")} | {"low": 58}
         path.write_text(__import__("json").dumps({"700": older}))
-        self.assertEqual(load_profiles(path), {"700": {**DEFAULTS, "low": 55}})
+        self.assertEqual(load_profiles(path), {"700": {**DEFAULTS, "low": 58, "mode": "custom"}})
         path.write_text("{broken")
         self.assertEqual(load_profiles(path), {})
+
+    def test_memory_of_the_speed_each_game_needs(self):
+        path = self.root / "learned.json"
+        memory = Memory(path)
+        self.assertIsNone(memory.get(570, 68))
+        memory.learn(570, 68.0, 4100)
+        self.assertEqual(Memory(path).get(570, 68), 4100)
+        self.assertIsNone(memory.get(570, 62))         # learned for another temperature
+        self.assertIsNone(memory.get(570, None))       # custom curve: nothing to learn
+        before = path.stat().st_mtime_ns
+        memory.learn(570, 68.0, 4150)                  # not worth a write
+        self.assertEqual(path.stat().st_mtime_ns, before)
+        memory.learn(570, 68.0, 4500)
+        self.assertEqual(memory.get(570, 68), 4500)
+        for app, aim, rpm in ((0, 68, 4000), (620, None, 4000), (620, 68, None), (620, 68, 9000)):
+            memory.learn(app, aim, rpm)
+        self.assertEqual(list(memory.games), ["570"])
+        for app in range(1, Memory.KEEP + 5):
+            memory.learn(app, 68, 3000)
+        self.assertEqual(len(memory.games), Memory.KEEP)
+        path.write_text('{"570": {"rpm": "x", "aim": 60}, "a": 3}')
+        self.assertEqual(Memory(path).games, {})
