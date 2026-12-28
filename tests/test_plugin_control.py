@@ -18,17 +18,19 @@ class FakeSession:
         self.confirmed = False
         self.begins = 0
         self.fail_tick = None
+        self.hold = 4000
 
-    def begin(self, hw, config):
+    def begin(self, hw, config, app=0, hint=None):
         self.begins += 1
         self.key = f"s{self.begins}"
         self.confirmed = True
 
-    def tick(self, config):
+    def tick(self, config, app=0, hint=None):
         self.last_config = config
+        self.last_hint = hint
         if self.fail_tick:
             raise RuntimeError(self.fail_tick)
-        return {"floor": 3000}
+        return {"floor": 3000, "app": app, "hold": self.hold, "full": False}
 
     def end(self):
         self.key = None
@@ -42,6 +44,8 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         self.dir = Path(tmp.name)
         decky = ModuleType("decky")
         decky.DECKY_PLUGIN_SETTINGS_DIR = tmp.name
+        decky.DECKY_PLUGIN_LOG_DIR = str(self.dir / "log")
+        decky.DECKY_USER_HOME = tmp.name
         decky.emit = AsyncMock()
         self.emit = decky.emit
         spec = importlib.util.spec_from_file_location("coresense_plugin", ROOT / "main.py")
@@ -52,6 +56,7 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         hw.sample.return_value = {"cpu": 60, "gpu": 61, "rpm": 3000}
         hw.fault_free.return_value = True
         hw.tdp.return_value = 15
+        hw.power.return_value = 12.5
         self.available = Mock(return_value="")
         self.native = Mock(return_value=True)
         self.running = Mock(return_value=0)
@@ -85,6 +90,23 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SteamOS retomó", state["last_stop"])
         self.assertEqual(state["error"], "")
         session.fail_tick = None
+        self.plugin.next_probe = 0
+        async with self.plugin.lock:
+            await self.plugin._step()
+        self.assertEqual(session.key, "s2")
+
+    async def test_waking_up_is_not_reported_as_a_failure(self):
+        await self.start()
+        await self.plugin.set_enabled(True)
+        session = self.plugin.session
+        with patch.object(session, "tick", side_effect=self.module.Suspended("suspensión")), \
+                patch.object(self.module.asyncio, "sleep", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.plugin._loop()
+        state = await self.plugin.get_state()
+        self.assertFalse(state["enabled"])
+        self.assertEqual((state["wanted"], state["error"], state["last_stop"], state["retry_in"]), (True, "", "", 0))
+        self.assertEqual(self.plugin.failures, 0)
         self.plugin.next_probe = 0
         async with self.plugin.lock:
             await self.plugin._step()
@@ -133,7 +155,7 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         async with self.plugin.lock:
             await self.plugin._step()
         await self.plugin.set_profile(True)
-        quiet = {**self.plugin.config, "low": 66, "high": 80}
+        quiet = {**self.plugin.config, "low": 66, "high": 74, "mode": "silent"}
         await self.plugin.save_settings(quiet)    # edits the game's curve, not the global one
         self.assertNotEqual(self.plugin.config, quiet)
         async with self.plugin.lock:
@@ -153,6 +175,64 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.delete_profile(570)
         self.assertEqual((await self.plugin.get_state())["profiles"], [])
 
+    async def test_state_does_not_wait_for_a_slow_step(self):
+        await self.start()
+        async with self.plugin.lock:
+            state = await asyncio.wait_for(self.plugin.get_state(), 0.5)
+        self.assertEqual(set(state["modes"]), {"silent", "normal", "loud", "beta"})
+
+    async def test_remembers_the_speed_each_game_needed(self):
+        await self.start()
+        await self.plugin.set_enabled(True)
+
+        async def step(app):
+            self.running.return_value = app
+            self.plugin.next_app_check = 0
+            async with self.plugin.lock:
+                await self.plugin._step()
+
+        await step(570)
+        self.assertIsNone(self.plugin.session.last_hint)
+        await step(0)                              # closed too soon: nothing learned
+        self.assertFalse((self.dir / "learned.json").exists())
+        await step(570)
+        self.plugin.app_since -= self.module.LEARN_AFTER
+        self.plugin.session.hold = 4600
+        await step(570)
+        await step(0)
+        self.assertIsNone(self.plugin.session.last_hint)
+        await step(570)
+        self.assertEqual(self.plugin.session.last_hint, 4600)
+
+    async def test_games_are_recorded_and_exported(self):
+        await self.start()
+        await self.plugin._record()                # nothing running: nothing recorded
+        self.assertEqual(self.plugin.recorder.pending, [])
+        self.plugin.app = 570
+        with patch.object(self.module.time, "time", side_effect=range(1000, 1090)):
+            for _ in range(90):
+                await self.plugin._record()
+        games = await self.plugin.get_games()
+        self.assertEqual([(game["app"], game["mode"]) for game in games], [(570, None)])
+        with patch.object(self.module, "journal", return_value=["mensaje"]):
+            path = Path(await self.plugin.export_games())
+        self.assertIn("# journal mensaje", path.read_text(encoding="utf8"))
+
+    async def test_a_record_that_cannot_be_written_does_not_stop_the_loop(self):
+        await self.start()
+        self.plugin.app = 570
+        with patch.object(self.plugin.recorder, "add", return_value=True), \
+                patch.object(self.plugin.recorder, "flush", side_effect=OSError("disco lleno")):
+            await self.plugin._record()
+
+    async def test_curve_saved_by_an_older_version_is_kept_as_custom(self):
+        (self.dir / "settings.json").write_text(
+            '{"low": 60, "high": 80, "min_speed": 40, "max_speed": 80, "spike": 8, "outer_angle": 60}')
+        await self.start()
+        settings = (await self.plugin.get_state())["settings"]
+        self.assertEqual((settings["mode"], settings["low"], settings["high"], settings["min_speed"]),
+                         ("custom", 60, 75, 40))
+
     async def test_notifies_the_curve_when_a_game_starts_and_closes(self):
         self.running.return_value = 99          # already running when Decky starts: no toast
         await self.start()
@@ -168,13 +248,13 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         self.emit.assert_not_called()
         await check(570)
         low, high = self.plugin.config["low"], self.plugin.config["high"]
-        self.emit.assert_awaited_with("curve_changed", 570, 99, False, low, high)
+        self.emit.assert_awaited_with("curve_changed", 570, 99, False, low, high, "normal")
         await self.plugin.set_profile(True)
-        await self.plugin.save_settings({**self.plugin.config, "low": 50, "high": 70})
+        await self.plugin.save_settings({**self.plugin.config, "low": 50, "high": 70, "mode": "loud"})
         await check(0)
-        self.emit.assert_awaited_with("curve_changed", 0, 570, False, low, high)
+        self.emit.assert_awaited_with("curve_changed", 0, 570, False, low, high, "normal")
         await check(570)
-        self.emit.assert_awaited_with("curve_changed", 570, 0, True, 50, 70)
+        self.emit.assert_awaited_with("curve_changed", 570, 0, True, 50, 70, "loud")
         self.emit.reset_mock()
         await self.plugin.set_enabled(False)    # control off: the curve is not applied, no toast
         await check(0)

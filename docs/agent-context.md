@@ -1,6 +1,6 @@
 # CoreSense: estado
 
-Versión 0.2.0 (antes «Decky Thermal Guardian» 0.1.0).
+Versión 0.3.3 (antes «Decky Thermal Guardian» 0.1.0).
 
 ## Decisiones
 
@@ -20,7 +20,27 @@ Versión 0.2.0 (antes «Decky Thermal Guardian» 0.1.0).
 - Overlay: 1 % y 0,1 % bajos con `fps_metrics=0.01,0.001` de MangoHud. Falta confirmar que el mangoapp de SteamOS lo soporta.
 - Perfiles por juego en `profiles.json` (appid → curva). El juego se detecta en `/proc` (`reaper SteamLaunch AppId=N`) cada 5 s; los nombres los da `appStore` en el panel.
 
+## Perfiles adaptativos (0.3.0; sustituye la curva fija salvo en «Propia»)
+
+- `mode` en los ajustes: `silent`, `normal`, `loud`, `beta` («Fuerte» en el panel; igual que `loud` con tope de 5800 RPM), `custom`. Los ajustes sin `mode` de versiones anteriores pasan a `custom`. En el código, «profile» sigue siendo «ajustes propios del juego».
+- Control PI lento hacia una temperatura objetivo (`aim`) con mediana de 15 s; la parte integral (`hold`) es la velocidad que necesita el juego y se guarda en `learned.json`.
+- Límite máximo 75 °C y tope fijo de 80 °C (decisión del propietario): el techo de RPM se abre poco a poco entre ambos. 90 °C dos lecturas seguidas: máximo rápido.
+- La histéresis de 700 RPM de Valve ya solo se aplica a la demanda de Valve; la orden final es el máximo de ambas.
+- Se probó en simulación sumar la potencia (feed-forward) y no mejoraba. El límite de frecuencia de GPU queda fuera.
+- Registro de partidas (`record.py`): una línea por segundo con juego o control activo, escrita cada minuto. El resumen cabe en una captura de pantalla y así no hace falta el modo Escritorio; el CSV completo se copia a Descargas.
+- Los valores se eligieron con una planta térmica simulada, no con datos de una Deck.
+
+## Datos reales (0.3.1, LCD, 25–28 dic 2026) y cambios de la 0.3.2
+
+- Days Gone a 11 W: Normal 70 °C y 4680 RPM, Silencioso 74 °C y 4480, SteamOS 76 °C y 4630. No son comparables entre sí: la consola se calentó unos 8 °C entre pruebas a igual consumo y RPM. Para comparar hay que alternar perfiles en tandas de 10 min.
+- En Normal y Ruidoso, todas las oscilaciones de 500 RPM o más (16 por hora) venían de CoreSense; en Silencioso, la mayoría de la curva de Valve ante picos de CPU de 1–5 s.
+- 0.3.2: temperatura lenta (`APPROACH`) en el tramo bajo el objetivo, bajada de 8 RPM/s (`EASE_DOWN`), regreso gradual a Valve (`LANDING`) y suspensión distinguida de un fallo (`Suspended`). Repitiendo esas partidas con un modelo térmico aproximado bajan las oscilaciones entre un 25 y un 70 %. Validado en la Deck solo en escenas exigentes.
+- 0.3.2, alternando perfiles en Days Gone (4 tandas de 4 min, 11 W): `loud` 72,8 °C y 6310 RPM, `beta` 74,5 °C y 5820. El propietario conserva ambos y acepta que el ventilador quede hasta 120 RPM sobre el tope (`OUT_DEADBAND`).
+
 ## Pendiente de validar en una LCD real
+
+- Perfiles adaptativos: ruido y temperatura de cada uno en juegos reales, y cuántas veces se llega a 80 °C.
+- Panel nuevo en el menú rápido: foco con el mando, arrastre de los deslizadores y pausa de las animaciones al cerrarlo.
 
 - Que el perfil se active al abrir el juego y vuelva la curva global al cerrarlo.
 

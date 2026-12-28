@@ -1,6 +1,6 @@
 # CoreSense
 
-Decky Loader plugin for Steam Deck that keeps CPU and GPU temperatures inside a range you choose, and replaces Steam's performance overlay with a horizontal overlay you can configure metric by metric. Everything is done from the Quick Access Menu: no Desktop Mode or terminal needed.
+Decky Loader plugin for Steam Deck that keeps CPU and GPU temperatures inside a range you choose with as little fan noise as possible, and replaces Steam's performance overlay with a horizontal overlay you can configure metric by metric. Everything is done from the Quick Access Menu: no Desktop Mode or terminal needed.
 
 The panel is in Spanish.
 
@@ -8,12 +8,14 @@ The panel is in Spanish.
 
 ### Adaptive fan control (Steam Deck LCD)
 
-- **Fan curve**: set a minimum and a maximum temperature and the fan speed (%) you want at each of them. The curve has three parts: between the two temperatures the speed follows a straight line; above the maximum and below the minimum the line turns steeper, by an angle you choose (45–85°, 60° by default, as drawn on the panel chart). Above the maximum it climbs faster to 100 %; below the minimum it slows down faster to the fan's floor (about 30 %), and from there SteamOS decides on its own, so the fan can stop at idle. Changes are still rate limited, so the fan never jumps at once. The panel draws the curve and the current point.
-- Changes are smoothed and rate limited (faster up than down) so the fan does not pulse.
-- **Spike filter**: a rise has to last a few seconds (8 by default, adjustable 0–20) before the curve reacts, so opening an app or loading a game does not spin the fan up. Readings from the maximum + 5 °C always count at once.
-- The curve follows the hottest of CPU and GPU.
-- **Per-game profiles**: while a game is running, give it its own curve. It is used only while that game is open; otherwise the global curve applies. Saved profiles can be deleted from the panel.
-- **Notifications**: when a game starts, a toast shows its name and the curve in use (custom or global, with its range); when it closes, it shows that the global curve is back. Only while fan control is on.
+- **Five modes**: Silencioso, Normal, Ruidoso, Fuerte (Ruidoso with a lower top speed) and Propia (your own curve). Browsing a mode only shows it; its button activates it and replaces the previous one. For all but Propia you only choose the temperature where cooling starts (45–70 °C) and the limit (50–75 °C).
+- **It adapts to each game.** Instead of following a fixed curve, every mode but Propia holds a temperature inside your range by learning the fan speed that game needs. The learned speed is remembered per game and used as the starting point next time.
+- **Contained before it is hot.** Up to the limit each mode has a maximum speed (Silencioso 4500, Normal 5300, Fuerte 5800 and Ruidoso 6300 RPM). From the limit it opens gradually and reaches full speed at 80 °C, in every mode. Two readings in a row at 90 °C ask for full speed at once. Full speed at 80 °C does not guarantee that the console never goes above it: past that point only a lower FPS or TDP limit helps.
+- **No surges.** It follows the median of the last 15 seconds of the hottest of CPU and GPU, so opening an app or loading a level is not heard, and the speed changes slowly.
+- **Propia**: choose the fan speed at the start and at the limit, how long a spike is ignored and how steeply the fan slows down below the start. From the limit it also goes in a straight line to full speed at 80 °C. Curves saved by earlier versions become this mode; limits above 75 °C come down to 75 °C.
+- **Below the start SteamOS decides**, so the fan can stop at idle. CoreSense can only ask for more speed than SteamOS, never less: SteamOS's own curve (dashed on the chart) is the quietest possible.
+- **Per-game settings**: while a game is running, give it its own mode and temperatures. They are used only while that game is open.
+- **Notifications**: when a game starts or closes, a toast shows the mode and range in use. Only while fan control is on.
 - **The toggle remembers your choice.** If SteamOS takes the fan back (for example when it applies its own settings) or a check fails, CoreSense returns control to SteamOS safely, explains what happened in the panel and re-engages automatically when it can.
 - **Start with the console** (optional): turns fan control on every time Decky starts.
 - Valve's controller keeps the factory curve and can always ask for more cooling, including for the SSD.
@@ -29,6 +31,7 @@ While it is on, it takes the place of Steam's Performance Overlay level. Turning
 ### Diagnostics in the panel
 
 - **Fan log**: the latest entries of the fan services for this boot.
+- **Games**: a short summary of the last three (temperature, speed, surges). Save the full record to Downloads as a CSV file. It covers the latest hours of play, stays on the console and is never sent anywhere.
 - **Return control to SteamOS**: emergency button that stops CoreSense and restarts SteamOS's fan control.
 
 ## Install
@@ -53,7 +56,7 @@ If the fan controller files of SteamOS do not match a supported Valve revision, 
 - Monitoring and the overlay only read sensors.
 - When fan control starts, CoreSense checks Valve's controller and its recovery units, arms an independent systemd timer and only then takes over. The timer checks every 15 seconds and gives the fan back to SteamOS even if Decky stops.
 - Decky renews a 7 second permission. If it lapses, the console sleeps, a sensor disappears or the fan does not spin, the adaptive service stops and SteamOS gets control back. A systemd watchdog also checks the service every 12 seconds.
-- Temporary units live in `/run` and disappear on reboot. Only the fan curves (global and per game) and panel preferences are saved.
+- Temporary units live in `/run` and disappear on reboot. Only the fan settings (global and per game), the speed learned for each game, the panel preferences and the record of recent games are saved.
 
 If the panel stops responding, restart the console: SteamOS always starts with its own fan control.
 

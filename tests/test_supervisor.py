@@ -87,6 +87,54 @@ class SupervisorTests(unittest.TestCase):
     def test_stock_demand_survives_and_stale_lease_stops_writes(self):
         self.assert_guard_blocks_second_write(before=lambda sim: setattr(sim, "now", 13))
 
+    def test_valve_hysteresis_does_not_raise_the_learned_speed(self):
+        """Valve keeps up to 700 RPM of excess on its own demand; CoreSense's is written as is."""
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            folder = Path(tmp).resolve()
+            (folder / "fan1_target").touch()
+            hw = Mock(fan=folder)
+            hw.sample.return_value = {"cpu": 66, "gpu": 64, "rpm": 4000}
+            clock = SimpleNamespace(now=5)
+            lease = {"session": "abc", "settings": DEFAULTS, "app": 570, "hint": 4400, "sleep_offset": 0}
+            commands, natives = [], []
+
+            class Fan:
+                max_speed, fan_path, has_std_bios, fc_speed = 7300, str(folder), True, 0
+
+                def set_speed(self, rpm):
+                    natives.append(rpm)
+                    self.fc_speed = rpm + 700
+                    with valve.open(folder / "fan1_target", "w", encoding="utf8") as file:
+                        file.write(str(self.fc_speed))
+
+            class Controller:
+                def __init__(self, **_):
+                    self.fan = Fan()
+
+                def loop_control(self):
+                    for _ in range(60):
+                        clock.now += 1
+                        self.fan.set_speed(2500)
+                        commands.append(int((folder / "fan1_target").read_text()))
+
+            valve = SimpleNamespace(Fan=Fan, FanController=Controller, DmiId=lambda: None)
+            for name, kwargs in (("Hardware", {"return_value": hw}), ("boot", {"side_effect": lambda: clock.now}),
+                                 ("receipt", {"side_effect": lambda _: {**lease, "time": clock.now}}),
+                                 ("lease_lock", {"return_value": Lock()}), ("RUN", {"new": folder}),
+                                 ("load_valve", {"return_value": (valve, b"x: 1")}), ("notify", {}),
+                                 ("prop", {"side_effect": lambda unit, _: "active" if unit == TIMER else "inactive"})):
+                stack.enter_context(patch.object(agent, name, **kwargs))
+            stack.enter_context(patch.object(agent.time, "monotonic", side_effect=lambda: clock.now))
+            status = stack.enter_context(patch.object(agent, "atomic_json"))
+            agent.run()
+            self.assertEqual(set(natives), {2500})
+            report = status.call_args.args[1]
+            self.assertEqual(commands[-1], report["floor"])
+            self.assertEqual(report["command"], report["floor"])
+            self.assertEqual((report["app"], report["full"]), (570, False))
+            self.assertLess(report["hold"], 4400)       # cooler than the aim: it learns to need less
+            self.assertTrue(all(value >= 3200 for value in commands))   # never below Valve
+
     def test_expiry_or_revocation_inside_native_setter_blocks_commit(self):
         for change in (lambda sim: setattr(sim, "now", 12), lambda sim: sim.lease.clear(),
                        lambda sim: setattr(sim, "slept", 1)):
@@ -206,6 +254,19 @@ class SupervisorTests(unittest.TestCase):
             agent.reconcile()
             ctl.assert_not_called()
             self.assertTrue((runtime / "handover.json").exists())
+
+    def test_a_sleep_is_told_apart_from_a_controller_that_stopped_answering(self):
+        from coresense.session import Suspended
+        with tempfile.TemporaryDirectory() as directory:
+            for awake, expected in ((100, Suspended), (130, RuntimeError)):   # 30 s later, asleep or not
+                with patch("coresense.session.RUN", Path(directory)), patch("coresense.platform_control.RUN", Path(directory)), \
+                     patch("coresense.session.boot", return_value=130), \
+                     patch("coresense.platform_control.time.monotonic", return_value=awake):
+                    session = Session(ROOT)
+                    session.key, session.started, session.awake = "a", 100, {"sleep_offset": 0}
+                    with self.assertRaises(RuntimeError) as caught:
+                        session.tick(DEFAULTS)
+                    self.assertIs(type(caught.exception), expected)
 
     def test_stop_revokes_lease_even_if_transient_job_is_cancelled(self):
         with tempfile.TemporaryDirectory() as directory:

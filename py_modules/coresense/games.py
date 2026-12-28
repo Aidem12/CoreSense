@@ -1,8 +1,8 @@
-"""Running game detection and per-game fan curves."""
+"""Running game detection, per-game fan settings and the speed each game needed."""
 import json
 from pathlib import Path
 
-from .control import DEFAULTS, atomic_json, settings
+from .control import MAX_RPM, MIN_RPM, atomic_json, saved_settings
 
 
 def _start_time(entry):
@@ -38,22 +38,49 @@ def running_app(proc=Path("/proc")):
     return best[1]
 
 
-def load_profiles(path):
+def _load(path):
     try:
         data = json.loads(Path(path).read_text(encoding="utf8"))
     except (OSError, ValueError):
         return {}
-    profiles = {}
-    if isinstance(data, dict):
-        for key, value in data.items():
-            try:
-                if key.isdigit() and int(key) > 0 and isinstance(value, dict):
-                    # Profiles from older versions lack newer keys: those take the defaults.
-                    profiles[key] = settings({**DEFAULTS, **value})
-            except ValueError:
-                continue
-    return profiles
+    if not isinstance(data, dict):
+        return {}
+    return {key: value for key, value in data.items()
+            if key.isdigit() and int(key) > 0 and isinstance(value, dict)}
+
+
+def load_profiles(path):
+    return {key: saved_settings(value) for key, value in _load(path).items()
+            if type(value.get("low")) is int and type(value.get("high")) is int}
 
 
 def save_profiles(path, profiles):
     atomic_json(path, profiles)
+
+
+class Memory:
+    """Speed that held each game at its temperature, so the next time it starts from there."""
+    KEEP = 200       # games
+    NEAR = 2         # °C: a speed learned for another target temperature does not apply
+    WORTH = 100      # RPM: smaller changes are not written to disk
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.games = {key: value for key, value in _load(path).items()
+                      if type(value.get("rpm")) is int and MIN_RPM <= value["rpm"] <= MAX_RPM
+                      and type(value.get("aim")) in (int, float)}
+
+    def get(self, app, aim):
+        known = self.games.get(str(app))
+        return known["rpm"] if known and aim is not None and abs(known["aim"] - aim) <= self.NEAR else None
+
+    def learn(self, app, aim, rpm):
+        if not app or aim is None or type(rpm) is not int or not MIN_RPM <= rpm <= MAX_RPM:
+            return
+        known = self.get(app, aim)
+        if known is not None and abs(known - rpm) < self.WORTH:
+            return
+        games = {key: value for key, value in self.games.items() if key != str(app)}
+        games[str(app)] = {"rpm": rpm, "aim": round(aim, 1)}  # most recent last
+        self.games = dict(list(games.items())[-self.KEEP:])
+        atomic_json(self.path, self.games)

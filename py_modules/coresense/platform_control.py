@@ -39,6 +39,9 @@ PID_HASH = {
 }
 
 
+STOCK_PROPS = ("FragmentPath", "DropInPaths", "NeedDaemonReload")
+
+
 def boot():
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
@@ -54,17 +57,29 @@ def prop(unit, name):
     return ctl("show", unit, "-p", name, "--value")
 
 
+def show(units, names):
+    """Properties of several units in a single systemctl call: {unit: {name: value}}."""
+    text = ctl("show", *units, "-p", ",".join(names))
+    blocks = [dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+              for block in text.split("\n\n") if block.strip()]
+    if len(blocks) != len(units) or any(set(names) - set(block) for block in blocks):
+        raise RuntimeError("systemd dio una respuesta incompleta")
+    return dict(zip(units, blocks))
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def stock_matches(script_hash=None):
-    fragment = Path(prop(NATIVE, "FragmentPath"))
+def stock_matches(script_hash=None, native=None):
+    if native is None:
+        native = show([NATIVE], STOCK_PROPS)[NATIVE]
+    fragment = Path(native["FragmentPath"])
     if script_hash is None:
         script_hash = digest(SCRIPT)
     return (fragment == Path("/usr/lib/systemd/system") / NATIVE
-            and not prop(NATIVE, "DropInPaths")
-            and prop(NATIVE, "NeedDaemonReload") == "no"
+            and not native["DropInPaths"]
+            and native["NeedDaemonReload"] == "no"
             and SUPPORTED.get(script_hash) == (digest(PROFILE), digest(fragment))
             and (script_hash not in PID_HASH or digest(STOCK / "PID.py") == PID_HASH[script_hash]))
 
@@ -75,6 +90,7 @@ NO_VERSION = "Versión o personalización del controlador de Valve sin soporte."
 # Reasons that will not clear by waiting. Other reasons are retried.
 PERMANENT = (NO_LCD, NO_ROOT, NO_VERSION)
 JOURNAL_UNITS = (GUARD, RESTORE, NATIVE)
+OTHERS = (GUARD, RESTORE, TIMER, "fancontrol.service", "thinkfan.service", "coolercontrold.service")
 
 
 def available(hw):
@@ -84,17 +100,17 @@ def available(hw):
         return "Falta un sensor válido o el ventilador indica un fallo."
     if os.geteuid() != 0 or not Path("/run/systemd/system").is_dir():
         return NO_ROOT
-    if not stock_matches():
+    units = show([NATIVE, *OTHERS], ("ActiveState", "SubState", *STOCK_PROPS))
+    native = units[NATIVE]
+    if not stock_matches(native=native):
         return NO_VERSION
-    if prop(NATIVE, "ActiveState") != "active" or prop(NATIVE, "SubState") != "running":
+    if native["ActiveState"] != "active" or native["SubState"] != "running":
         return "Activa el control actualizado del ventilador de SteamOS."
-    for unit in (GUARD, RESTORE, TIMER, "fancontrol.service", "thinkfan.service", "coolercontrold.service"):
-        result = subprocess.run([SYSTEMCTL, "--system", "is-active", unit], env=HOST_ENV, capture_output=True,
-                                text=True, timeout=4)
-        if result.stdout.strip() in ("active", "activating", "deactivating", "reloading"):
-            return "Hay un servicio de ventilación o recuperación en uso."
-        if result.stdout.strip() not in ("inactive", "failed", "unknown"):
-            return "No se pudo determinar el estado de los servicios de ventilación."
+    states = [units[unit]["ActiveState"] for unit in OTHERS]
+    if any(state in ("active", "activating", "deactivating", "reloading") for state in states):
+        return "Hay un servicio de ventilación o recuperación en uso."
+    if any(state not in ("inactive", "failed") for state in states):
+        return "No se pudo determinar el estado de los servicios de ventilación."
     return ""
 
 
