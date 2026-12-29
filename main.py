@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import copy
 import json
 import subprocess
 import sys
@@ -14,7 +15,9 @@ if _PY_MODULES not in sys.path:
     sys.path.insert(0, _PY_MODULES)
 
 from coresense import prefs as preferences
-from coresense.control import DEFAULTS, MODES, aim, atomic_json, saved_settings, settings
+from coresense.control import (
+    CUSTOM, MODES, aim, atomic_json, defaults, mode_settings, saved_book, settings, with_settings,
+)
 from coresense.games import Memory, load_profiles, running_app, save_profiles
 from coresense.hardware import Hardware
 from coresense.overlay import Overlay
@@ -40,9 +43,9 @@ class Plugin:
         self.file = folder / "settings.json"
         self.prefs_file = folder / "preferences.json"
         try:
-            self.config = saved_settings(json.loads(self.file.read_text()))
+            self.book = saved_book(json.loads(self.file.read_text()))
         except (ValueError, OSError):
-            self.config = DEFAULTS.copy()
+            self.book = saved_book(None)
         self.prefs = preferences.load(self.prefs_file)
         self.profiles_file = folder / "profiles.json"
         self.profiles = load_profiles(self.profiles_file)
@@ -90,7 +93,7 @@ class Plugin:
 
     async def _record(self):
         """Keep a local line of this second, while a game or the fan control is running."""
-        if not self.app and not self.session.key:
+        if not self.prefs["record"] or (not self.app and not self.session.key):
             return
         with contextlib.suppress(OSError):
             due = self.recorder.add(time.time(), self.app, self.snapshot, self.hw.power(), self.tdp,
@@ -110,7 +113,11 @@ class Plugin:
 
     def effective(self):
         """Fan settings in use: the running game's own, otherwise the global ones."""
-        return self.profiles.get(str(self.app), self.config)
+        return mode_settings(self._book())
+
+    def _book(self):
+        """The mode in use and the user's values for each: the running game's own, or the global ones."""
+        return self.profiles.get(str(self.app), self.book)
 
     def demand(self):
         """What the fan session needs: settings, running game and the speed it needed last time."""
@@ -221,7 +228,10 @@ class Plugin:
         now = time.monotonic()
         waiting = self.wanted and not self.session.key
         profile = str(self.app) in self.profiles
-        return {"settings": self.effective().copy(), "global_settings": self.config.copy(),
+        book = self._book()
+        return {"settings": self.effective(),
+                "tuned": {mode: mode_settings(book, mode) for mode in (*MODES, CUSTOM)},
+                "defaults": {mode: defaults(mode) for mode in (*MODES, CUSTOM)},
                 "app": self.app, "has_profile": profile,
                 "profiles": sorted(int(key) for key in self.profiles),
                 "model": self.hw.model,
@@ -237,18 +247,22 @@ class Plugin:
                 "prefs": self.prefs, "overlay_found": self.overlay_found,
                 "overlay_active": self.overlay.active}
 
-    async def save_settings(self, values):
-        """Save the settings in use: the running game's own if it has them, else the global ones."""
+    async def save_settings(self, values, use=True):
+        """Save the values of a mode, and use it unless told otherwise. They go to the running
+        game's own settings if it has them, else to the global ones."""
         config = settings(values)
+        if type(use) is not bool:
+            raise ValueError("Valor de activación inválido")
         async with self.lock:
             key = str(self.app)
+            book = with_settings(self._book(), config, use)
             if key in self.profiles:
-                self.profiles = {**self.profiles, key: config}
+                self.profiles = {**self.profiles, key: book}
                 save_profiles(self.profiles_file, self.profiles)
             else:
-                atomic_json(self.file, config)
-                self.config = config
-            return config.copy()
+                atomic_json(self.file, book)
+                self.book = book
+            return config
 
     async def set_profile(self, enabled):
         """Give the running game its own settings (a copy of the global ones) or remove them."""
@@ -260,7 +274,7 @@ class Plugin:
             key = str(self.app)
             profiles = dict(self.profiles)
             if enabled:
-                profiles.setdefault(key, self.config.copy())
+                profiles.setdefault(key, copy.deepcopy(self.book))
             else:
                 profiles.pop(key, None)
             save_profiles(self.profiles_file, profiles)

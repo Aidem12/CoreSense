@@ -1,6 +1,6 @@
 # CoreSense: estado
 
-Versión 0.4.0 (antes «Decky Thermal Guardian» 0.1.0).
+Versión 0.5.0 (antes «Decky Thermal Guardian» 0.1.0).
 
 ## Decisiones
 
@@ -27,7 +27,7 @@ Versión 0.4.0 (antes «Decky Thermal Guardian» 0.1.0).
 - Límite máximo 75 °C y tope fijo de 80 °C (decisión del propietario): el techo de RPM se abre poco a poco entre ambos. 90 °C dos lecturas seguidas: máximo rápido.
 - La histéresis de 700 RPM de Valve ya solo se aplica a la demanda de Valve; la orden final es el máximo de ambas.
 - Se probó en simulación sumar la potencia (feed-forward) y no mejoraba. El límite de frecuencia de GPU queda fuera.
-- Registro de partidas (`record.py`): una línea por segundo con juego o control activo, escrita cada minuto. El resumen cabe en una captura de pantalla y así no hace falta el modo Escritorio; el CSV completo se copia a Descargas.
+- Registro de partidas (`record.py`): una línea por segundo con juego o control activo, escrita cada minuto. El resumen cabe en una captura de pantalla y así no hace falta el modo Escritorio; el CSV completo se copia a Descargas. Se apaga con la preferencia `record` (activa por defecto): deja de anotar, conserva lo guardado y no afecta a la velocidad aprendida.
 - Los valores se eligieron con una planta térmica simulada, no con datos de una Deck.
 
 ## Datos reales (0.3.1, LCD, 25–28 dic 2026) y cambios de la 0.3.2
@@ -41,6 +41,18 @@ Versión 0.4.0 (antes «Decky Thermal Guardian» 0.1.0).
 
 - El idioma sale de `SteamClient.Settings.GetCurrentLanguage()` (`spanish` y `latam` → español; el resto → inglés), con `navigator.language` como respaldo. Al cambiar el idioma, Steam se reinicia y el plugin con él.
 - El backend sigue escribiendo en español y el panel traduce sus mensajes, también dentro de las líneas del registro. El CSV no se traduce.
+
+## Perfiles personalizables y OLED (0.5.0)
+
+- Se guarda un «book»: `{"mode": en uso, "modes": {perfil: valores}}`, solo con los perfiles que difieren de los del plugin. Cada juego con ajustes propios tiene el suyo. Hasta la 0.4 había unas temperaturas comunes: al actualizar, todos los perfiles las heredan.
+- El usuario puede cambiar `cap` y `up` de los perfiles adaptativos. El tope sigue abriéndose hasta 7300 RPM a 80 °C.
+- OLED (Galileo): mismo `fancontrol.py` de Valve que la LCD, con `galileo-config.yaml` (depende también de la potencia; umbral de 2000 RPM). Sus huellas van emparejadas con las de la LCD en cada versión (`PROFILE_A`, `PROFILE_B`). BIOS F7G0007 o posterior, como en `bios_compatibility_check`.
+- La OLED se probó ejecutando el agente con el código y el perfil reales de Valve sobre sensores simulados. El propietario no tiene OLED: los valores por defecto son los de la LCD y cada usuario los ajusta.
+
+## Pendiente de validar en una OLED real
+
+- Toma de control, devolución a SteamOS (también tras suspender) y ruido de cada perfil.
+- Cargas ligeras: SteamOS puede dejar el ventilador parado cerca de 55 °C y CoreSense lo enciende; se evita subiendo «Empieza a».
 
 ## Pendiente de validar en una LCD real
 

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coresense.control import FanCurve, MAX_RPM, MIN_RPM, atomic_json, settings
 from coresense.hardware import Hardware
 from coresense.platform_control import (
-    GUARD, NATIVE, PID_HASH, PROFILE, RUN, SCRIPT, STOCK, SUPPORTED, TIMER, boot, ctl,
+    GUARD, NATIVE, PID_HASH, PROFILES, RUN, SCRIPT, STOCK, SUPPORTED, TIMER, boot, ctl,
     lease_lock, prop, receipt, same_awake_period, stock_matches, valid_lease,
 )
 
@@ -30,9 +30,9 @@ def notify(message):
 
 
 def release(hw):
-    if not hw.lcd_interface():
+    if not hw.fan_interface():
         raise RuntimeError("La interfaz de recuperación no está disponible")
-    # Valve's F7A >= 0106 ABI: zero here returns ownership to the EC.
+    # Valve's ABI in F7A >= 0106 (LCD) and F7G >= 0007 (OLED): zero here returns ownership to the EC.
     # Never use this value as an RPM demand, PWM value or on another board.
     (hw.fan / "fan1_target").write_text("0\n")
 
@@ -82,14 +82,14 @@ def reconcile():
         ctl("stop", "--no-block", TIMER)
 
 
-def load_valve():
+def load_valve(board):
     source = SCRIPT.read_bytes()
     script_hash = hashlib.sha256(source).hexdigest()
-    if not stock_matches(script_hash):
+    if not stock_matches(board, script_hash):
         raise RuntimeError("Controlador de Valve desconocido")
-    profile = PROFILE.read_bytes()
-    if hashlib.sha256(profile).hexdigest() != SUPPORTED[script_hash][0]:
-        raise RuntimeError("Cambió el perfil LCD de Valve")
+    profile = PROFILES[board].read_bytes()
+    if hashlib.sha256(profile).hexdigest() != SUPPORTED[script_hash][0][board]:
+        raise RuntimeError("Cambió el perfil de Valve")
     if script_hash in PID_HASH:
         pid_source = (STOCK / "PID.py").read_bytes()
         if hashlib.sha256(pid_source).hexdigest() != PID_HASH[script_hash]:
@@ -105,7 +105,7 @@ def load_valve():
     # Check call shapes without constructing a Fan or FanController: their
     # constructors can change the fan target.
     inspect.signature(valve.DmiId).bind()
-    inspect.signature(valve.FanController).bind(config_file=str(PROFILE), dmi=None)
+    inspect.signature(valve.FanController).bind(config_file=str(PROFILES[board]), dmi=None)
     inspect.signature(valve.Fan.set_speed).bind(None, 2200)
     inspect.signature(valve.FanController.loop_control).bind(None)
     return valve, profile
@@ -118,11 +118,11 @@ def run():
     now = boot()
     if (not valid_lease(initial, session, now) or not same_awake_period(initial, now)
             or receipt("handover.json").get("session") != session
-            or prop(TIMER, "ActiveState") != "active" or not hw.lcd_interface()
+            or prop(TIMER, "ActiveState") != "active" or not hw.fan_interface()
             or not hw.native_inputs_ready() or not hw.fault_free() or None in hw.sample().values()
             or prop(NATIVE, "ActiveState") != "inactive"):
         raise RuntimeError("El dispositivo perdió las condiciones de activación")
-    valve, profile = load_valve()
+    valve, profile = load_valve(hw.board)
     demand = FanCurve()
     native_set = valve.Fan.set_speed
     target = hw.fan / "fan1_target"
@@ -219,6 +219,6 @@ if __name__ == "__main__":
     elif action == "reconcile":
         reconcile()
     elif action == "preflight":
-        load_valve()
+        load_valve(Hardware().board)
     else:
         raise SystemExit(2)

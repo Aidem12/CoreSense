@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [ROOT / "main.py", ROOT / "systemd" / "agent.py", *sorted((ROOT / "py_modules" / "coresense").glob("*.py"))]
-CONSTANTS = {"STEAM_TOOK_OVER", "CHECKING", "NO_LCD", "NO_ROOT", "NO_VERSION"}
+CONSTANTS = {"STEAM_TOOK_OVER", "CHECKING", "NO_DECK", "NO_ROOT", "NO_VERSION"}
 
 
 def texts(node):

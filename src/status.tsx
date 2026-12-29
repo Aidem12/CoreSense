@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CHIP_COLOR, Config, Game, MAX_RPM, MODE_COLOR, Point, Prefs, State, UpdatePrefs, appName, exportGames, getGames, getLog, hottest, modeName, recover, setEnabled } from "./api";
+import { CHIP_COLOR, Config, Game, MAX_RPM, MODE_COLOR, Point, Prefs, State, UpdatePrefs, appName, exportGames, getGames, getLog, hottest, isOled, modeName, recover, setEnabled } from "./api";
 import { Text, said, t } from "./i18n";
 import { Button, Fan, Fold, Note, Switch } from "./ui";
 
@@ -36,7 +36,7 @@ function GameSummary({ game }: { game: Game }) {
 
 function controlStatus(state: State): [string, string] {
   const amber = "#ffbe50", grey = "#8b93a0";
-  if (!state.supported) return [grey, state.model.includes("OLED") ? t("No disponible en OLED") : said(state.reason)];
+  if (!state.supported) return [grey, said(state.reason)];
   if (!state.wanted) return [grey, t("SteamOS controla el ventilador")];
   if (state.active) {
     if (state.full) return ["#ff5448", t("Enfriando al máximo")];
@@ -87,19 +87,23 @@ export function StatusView({ state, prefs, busy, visible, act, onPrefs }: {
         detail={<><i className="cs-dot" style={{ background: color }} />{status}</>}
         onChange={value => act(() => setEnabled(value))} />
     </div>
+    {isOled(state) && state.supported && !state.wanted &&
+      <Note>{t("Experimental en OLED. Ajusta cada perfil a tu gusto en Curva.")}</Note>}
     {state.last_stop && <Note>{said(state.last_stop)}</Note>}
     {state.error && <Note bad>{said(state.error)}</Note>}
     <Fold label={t("Más opciones")} open={open} onToggle={() => setOpen(!open)}>
       <div className="cs-card" style={{ marginTop: 0 }}>
         <Switch label={t("Activar al iniciar")} checked={prefs.auto_start} disabled={!state.supported}
           onChange={auto_start => onPrefs(previous => ({ ...previous, auto_start }))} />
+        <Switch label={t("Guardar datos de partidas")} checked={prefs.record} detail={t("Temperatura y ventilador")}
+          onChange={record => onPrefs(previous => ({ ...previous, record }))} />
         <div className="cs-buttons">
           <Button disabled={busy} onPress={() => games ? setGames(null) : act(async () => { setLog(null); setGames(await getGames()); })}>{t(games ? "Ocultar" : "Partidas")}</Button>
           <Button disabled={busy} onPress={() => log ? setLog(null) : act(async () => { setGames(null); setLog(await getLog()); })}>{t(log ? "Ocultar" : "Registro")}</Button>
         </div>
         {games && <>
           {games.length ? games.map(game => <GameSummary key={game.end} game={game} />)
-            : <div className="cs-sm cs-dim" style={{ marginTop: 8 }}>{t("Aún no hay partidas. Juega unos minutos y vuelve.")}</div>}
+            : <div className="cs-sm cs-dim" style={{ marginTop: 8 }}>{t(prefs.record ? "Aún no hay partidas. Juega unos minutos y vuelve." : "No hay partidas guardadas.")}</div>}
           {games.length > 0 && <div className="cs-buttons">
             <Button disabled={busy} onPress={() => act(async () => setDone(t("Guardado en {path}", { path: await exportGames() })))}>{t("Guardar en Descargas")}</Button>
           </div>}

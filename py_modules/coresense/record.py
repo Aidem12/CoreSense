@@ -7,6 +7,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .control import MODES
+
 FIELDS = ("time", "app", "cpu", "gpu", "rpm", "command", "floor", "hold", "power", "tdp",
           "on", "full", "mode", "low", "high", "note")
 FLUSH = 60                # lines kept in memory between writes
@@ -38,6 +40,8 @@ class Recorder:
         mode = config["mode"]
         if mode == "custom":
             mode += ":{min_speed}-{max_speed}-{spike}-{outer_angle}".format(**config)
+        elif any(config[key] != MODES[mode][key] for key in ("cap", "up")):
+            mode += ":{cap}-{up}".format(**config)
         self.pending.append(_line((
             round(now), app, sample["cpu"], sample["gpu"], sample["rpm"], status.get("command"),
             status.get("floor"), status.get("hold"), power, tdp, int(on), int(bool(status.get("full"))),

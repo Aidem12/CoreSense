@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
-from coresense.control import DEFAULTS
+from coresense.control import DEFAULTS, saved_book
 from coresense.games import Memory, load_profiles, running_app, save_profiles
 
 
@@ -35,12 +35,12 @@ class GamesTests(unittest.TestCase):
     def test_profiles_round_trip_and_damaged_entries(self):
         path = self.root / "profiles.json"
         save_profiles(path, {"570": dict(DEFAULTS)})
-        self.assertEqual(load_profiles(path), {"570": DEFAULTS})
+        self.assertEqual(load_profiles(path), {"570": saved_book(DEFAULTS)})
         path.write_text('{"570": {"low": 1}, "abc": {}, "620": ' + __import__("json").dumps(DEFAULTS) + '}')
-        self.assertEqual(load_profiles(path), {"620": DEFAULTS})
+        self.assertEqual(load_profiles(path), {"620": saved_book(DEFAULTS)})
         older = {k: v for k, v in DEFAULTS.items() if k not in ("outer_angle", "mode")} | {"low": 58}
         path.write_text(__import__("json").dumps({"700": older}))
-        self.assertEqual(load_profiles(path), {"700": {**DEFAULTS, "low": 58, "mode": "custom"}})
+        self.assertEqual(load_profiles(path), {"700": saved_book({**DEFAULTS, "low": 58, "mode": "custom"})})
         path.write_text("{broken")
         self.assertEqual(load_profiles(path), {})
 
