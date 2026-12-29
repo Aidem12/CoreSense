@@ -12,7 +12,7 @@ FLOOR = MIN_RPM * 100 / MAX_RPM  # % below which Valve decides (the fan may stop
 CEILING = 80         # °C: every mode reaches full speed here
 CRITICAL = 90        # °C: two readings in a row ask for full speed without waiting
 
-# Adaptive modes. The user picks the start and limit temperatures; the mode decides the rest.
+# Adaptive modes. The user can change the temperatures, `cap` and `up` of each; the mode decides the rest.
 #   aim: where between start and limit the temperature is held (0–1)
 #   cap: RPM not exceeded up to the limit. From there it opens gradually to MAX_RPM at CEILING
 #   up, down: RPM per second (while the game is running and below the cap, EASE_DOWN)
@@ -30,8 +30,12 @@ CUSTOM = "custom"    # the user's own curve: the four last settings below
 # Temperatures in °C. Only for the custom curve: fan speed (% of MAX_RPM) at each of them,
 # how long a spike may last without being heard (s) and the angle of the curve below the
 # start (degrees, as drawn on the panel chart). Everything follows the hottest of CPU and GPU.
+# cap and up: only for the adaptive modes, the user's own version of the ones in MODES.
 DEFAULTS = {"mode": "normal", "low": 55, "high": 75,
-            "min_speed": 30, "max_speed": 70, "spike": 8, "outer_angle": 60}
+            "min_speed": 30, "max_speed": 70, "spike": 8, "outer_angle": 60,
+            "cap": MODES["normal"]["cap"], "up": MODES["normal"]["up"]}
+CAP_RANGE = (3000, 7000)   # RPM
+UP_RANGE = (20, 120)       # RPM per second
 SPIKE_MAX = 20
 ANGLE_RANGE = (45, 85)
 CHART_RATIO = 4      # the panel chart draws 1 °C as wide as 4 % is tall
@@ -56,6 +60,12 @@ CRITICAL_UP = 800
 FULL_RELEASE = 4     # °C below CEILING where full speed ends
 
 
+def defaults(mode):
+    """The plugin's own values for a mode."""
+    own = MODES.get(mode, MODES["normal"])
+    return {**DEFAULTS, "mode": mode, "cap": own["cap"], "up": own["up"]}
+
+
 def settings(data):
     if not isinstance(data, dict) or set(data) != set(DEFAULTS):
         raise ValueError("Se requieren perfil, temperaturas y velocidades")
@@ -73,6 +83,8 @@ def settings(data):
         raise ValueError("Velocidad inicial de 30–90 % y velocidad en el límite igual o superior, hasta 100 %")
     if not ANGLE_RANGE[0] <= data["outer_angle"] <= ANGLE_RANGE[1]:
         raise ValueError(f"Inclinación fuera del rango de {ANGLE_RANGE[0]}–{ANGLE_RANGE[1]}°")
+    if not (CAP_RANGE[0] <= data["cap"] <= CAP_RANGE[1] and UP_RANGE[0] <= data["up"] <= UP_RANGE[1]):
+        raise ValueError("Giro máximo o rapidez fuera de rango")
     return dict(data)
 
 
@@ -91,12 +103,52 @@ def saved_settings(data):
     if all(type(known.get(k)) is int for k in ("low", "high")):
         known["high"] = max(LOW_RANGE[0] + MIN_GAP, min(HIGH_MAX, known["high"]))
         known["low"] = max(LOW_RANGE[0], min(LOW_RANGE[1], known["high"] - MIN_GAP, known["low"]))
-    for keep in (known, {k: known[k] for k in ("low", "high") if k in known}):
+    for names in (DEFAULTS, ("mode", "low", "high"), ("low", "high")):
+        keep = {k: known[k] for k in names if k in known}
         try:
-            return settings({**DEFAULTS, **keep})
-        except ValueError:
+            mode = keep.get("mode")
+            return settings({**defaults(mode if mode == CUSTOM or mode in MODES else DEFAULTS["mode"]), **keep})
+        except (ValueError, TypeError):
             pass
     return DEFAULTS.copy()
+
+
+# What is stored: the mode in use and, for each mode the user has changed, its values.
+#   {"mode": "loud", "modes": {"loud": {...}}}
+def mode_settings(book, mode=None):
+    """Settings of a mode, by default the one in use."""
+    mode = mode or book["mode"]
+    return {**(book["modes"].get(mode) or defaults(mode))}
+
+
+def with_settings(book, config, use=True):
+    """A copy of the book with these settings for their mode; the plugin's own are not stored."""
+    modes = {name: values for name, values in book["modes"].items() if name != config["mode"]}
+    if config != defaults(config["mode"]):
+        modes[config["mode"]] = dict(config)
+    return {"mode": config["mode"] if use else book["mode"], "modes": modes}
+
+
+def saved_book(data):
+    """Read a stored book. Until 0.4 there was a single set of temperatures for every mode:
+    each one starts with them, so nothing changes after updating."""
+    book = {"mode": DEFAULTS["mode"], "modes": {}}
+    if not isinstance(data, dict):
+        return book
+    if isinstance(data.get("modes"), dict):
+        for name in (*MODES, CUSTOM):
+            if isinstance(data["modes"].get(name), dict):
+                book = with_settings(book, saved_settings({**data["modes"][name], "mode": name}), use=False)
+        if data.get("mode") in (*MODES, CUSTOM):
+            book["mode"] = data["mode"]
+        return book
+    old = saved_settings(data)
+    for name in (*MODES, CUSTOM):
+        values = {**defaults(name), "low": old["low"], "high": old["high"]}
+        if name == CUSTOM:
+            values = {**old, "mode": CUSTOM, "cap": values["cap"], "up": values["up"]}
+        book = with_settings(book, values, use=False)
+    return {**book, "mode": old["mode"]}
 
 
 def aim(config):
@@ -108,7 +160,7 @@ def aim(config):
 def cap(temp, config):
     """Highest RPM an adaptive mode asks for: fixed up to the limit, then opening
     gradually, slowly at first when there is room, up to full speed at CEILING."""
-    limit = MODES[config["mode"]]["cap"]
+    limit = config["cap"]
     if temp <= config["high"]:
         return float(limit)
     room = CEILING - config["high"]
@@ -222,8 +274,8 @@ class FanCurve:
             want += (top - want) * min(1.0, (temp - config["high"]) / (CEILING - config["high"]))
         if mode["margin"] and self.native:
             want = max(want, self.native + mode["margin"])
-        easy = temp > config["low"] and self.rpm <= mode["cap"]
-        return want, mode["up"], EASE_DOWN if easy else mode["down"]
+        easy = temp > config["low"] and self.rpm <= config["cap"]
+        return want, config["up"], EASE_DOWN if easy else mode["down"]
 
     def _land(self, native, dt):
         """Slow down to what Valve asks for before leaving the fan to it."""

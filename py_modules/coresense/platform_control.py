@@ -14,15 +14,17 @@ RESTORE = "coresense-restore.service"
 TIMER = "coresense-restore.timer"
 STOCK = Path("/usr/share/jupiter-fan-control")
 SCRIPT = STOCK / "fancontrol.py"
-PROFILE = STOCK / "jupiter-config.yaml"
+PROFILES = {"Jupiter": STOCK / "jupiter-config.yaml", "Galileo": STOCK / "galileo-config.yaml"}
 UNITS = Path("/run/systemd/system")
 SYSTEMCTL = "/usr/bin/systemctl"
 LEASE_SECONDS = 7
 HOST_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
 
-# Script, LCD profile and unit must belong to the same Valve source revision.
-PROFILE_A = "ef24ce0d56ed8f29bb8c29f12a12a6f9e4ccee3cb73d480943abdc4fa4af1908"
-PROFILE_B = "cf75c1c44b92780064644c321af56ee307aa907cb1763ee6e09633a8a965ff00"
+# Script, profile of each board and unit must belong to the same Valve source revision.
+PROFILE_A = {"Jupiter": "ef24ce0d56ed8f29bb8c29f12a12a6f9e4ccee3cb73d480943abdc4fa4af1908",
+             "Galileo": "c58850df536501f8b59b91e05529f48986e1f54f987142d2c6a3266b7dafb968"}
+PROFILE_B = {"Jupiter": "cf75c1c44b92780064644c321af56ee307aa907cb1763ee6e09633a8a965ff00",
+             "Galileo": "b28a614c83e65ee325971e4e4f485fd62082d09ff7e6df4c8ce166a793dfbb6f"}
 UNIT_A = "009987dafb8239f7ca27236b0f8570b9ce1d9aaefccb74aab02601b5f846b3c9"
 UNIT_B = "da312e2ff6e8a7eff825171aeaa9d957addaa8323a8f8ab3efe43d682d740fc6"
 SUPPORTED = {
@@ -71,38 +73,40 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def stock_matches(script_hash=None, native=None):
+def stock_matches(board, script_hash=None, native=None):
     if native is None:
         native = show([NATIVE], STOCK_PROPS)[NATIVE]
     fragment = Path(native["FragmentPath"])
     if script_hash is None:
         script_hash = digest(SCRIPT)
+    profiles, unit = SUPPORTED.get(script_hash, ({}, None))
     return (fragment == Path("/usr/lib/systemd/system") / NATIVE
             and not native["DropInPaths"]
             and native["NeedDaemonReload"] == "no"
-            and SUPPORTED.get(script_hash) == (digest(PROFILE), digest(fragment))
+            and board in profiles and digest(PROFILES[board]) == profiles[board]
+            and digest(fragment) == unit
             and (script_hash not in PID_HASH or digest(STOCK / "PID.py") == PID_HASH[script_hash]))
 
 
-NO_LCD = "Se requiere SteamOS en LCD Jupiter, BIOS F7A compatible e interfaz de RPM."
+NO_DECK = "Se requiere SteamOS en una Steam Deck con BIOS compatible e interfaz de RPM."
 NO_ROOT = "Faltan permisos de Decky o el supervisor systemd."
 NO_VERSION = "Versión o personalización del controlador de Valve sin soporte."
 # Reasons that will not clear by waiting. Other reasons are retried.
-PERMANENT = (NO_LCD, NO_ROOT, NO_VERSION)
+PERMANENT = (NO_DECK, NO_ROOT, NO_VERSION)
 JOURNAL_UNITS = (GUARD, RESTORE, NATIVE)
 OTHERS = (GUARD, RESTORE, TIMER, "fancontrol.service", "thinkfan.service", "coolercontrold.service")
 
 
 def available(hw):
-    if not hw.lcd_interface():
-        return NO_LCD
+    if not hw.fan_interface():
+        return NO_DECK
     if None in hw.sample().values() or not hw.fault_free() or not hw.native_inputs_ready():
         return "Falta un sensor válido o el ventilador indica un fallo."
     if os.geteuid() != 0 or not Path("/run/systemd/system").is_dir():
         return NO_ROOT
     units = show([NATIVE, *OTHERS], ("ActiveState", "SubState", *STOCK_PROPS))
     native = units[NATIVE]
-    if not stock_matches(native=native):
+    if not stock_matches(hw.board, native=native):
         return NO_VERSION
     if native["ActiveState"] != "active" or native["SubState"] != "running":
         return "Activa el control actualizado del ventilador de SteamOS."

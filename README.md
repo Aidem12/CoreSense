@@ -6,15 +6,16 @@ The panel is in English or Spanish. It follows the language of the console: Span
 
 ## Features
 
-### Adaptive fan control (Steam Deck LCD)
+### Adaptive fan control
 
-- **Five modes**: Quiet, Normal, Loud, Strong (Loud with a lower top speed) and Custom (your own curve). In Spanish: Silencioso, Normal, Ruidoso, Fuerte and Propia. Browsing a mode only shows it; its button activates it and replaces the previous one. For all but Custom you only choose the temperature where cooling starts (45–70 °C) and the limit (50–75 °C).
+- **Five modes**: Quiet, Normal, Loud, Strong (Loud with a lower top speed) and Custom (your own curve). In Spanish: Silencioso, Normal, Ruidoso, Fuerte and Propia. Browsing a mode only shows it; its button activates it and replaces the previous one.
+- **Customize every mode**: the temperature where cooling starts (45–70 °C), the limit (50–75 °C), the top speed (3000–7000 RPM) and how fast it speeds up. Each mode keeps its own values. **Save** stores them without changing the mode in use and **Defaults** brings back the plugin's.
 - **It adapts to each game.** Instead of following a fixed curve, every mode but Custom holds a temperature inside your range by learning the fan speed that game needs. The learned speed is remembered per game and used as the starting point next time.
-- **Contained before it is hot.** Up to the limit each mode has a maximum speed (Quiet 4500, Normal 5300, Strong 5800 and Loud 6300 RPM). From the limit it opens gradually and reaches full speed at 80 °C, in every mode. Two readings in a row at 90 °C ask for full speed at once. Full speed at 80 °C does not guarantee that the console never goes above it: past that point only a lower FPS or TDP limit helps.
+- **Contained before it is hot.** Up to the limit each mode has a top speed (by default Quiet 4500, Normal 5300, Strong 5800 and Loud 6300 RPM). From the limit it opens gradually and reaches full speed at 80 °C, in every mode. Two readings in a row at 90 °C ask for full speed at once. Full speed at 80 °C does not guarantee that the console never goes above it: past that point only a lower FPS or TDP limit helps.
 - **No surges.** It follows the median of the last 15 seconds of the hottest of CPU and GPU, so opening an app or loading a level is not heard, and the speed changes slowly.
 - **Custom**: choose the fan speed at the start and at the limit, how long a spike is ignored and how steeply the fan slows down below the start. From the limit it also goes in a straight line to full speed at 80 °C. Curves saved by earlier versions become this mode; limits above 75 °C come down to 75 °C.
 - **Below the start SteamOS decides**, so the fan can stop at idle. CoreSense can only ask for more speed than SteamOS, never less: SteamOS's own curve (dashed on the chart) is the quietest possible.
-- **Per-game settings**: while a game is running, give it its own mode and temperatures. They are used only while that game is open.
+- **Per-game settings**: while a game is running, give it its own mode and values. They are used only while that game is open.
 - **Notifications**: when a game starts or closes, a toast shows the mode and range in use. Only while fan control is on.
 - **The toggle remembers your choice.** If SteamOS takes the fan back (for example when it applies its own settings) or a check fails, CoreSense returns control to SteamOS safely, explains what happened in the panel and re-engages automatically when it can.
 - **Start with the console** (optional): turns fan control on every time Decky starts.
@@ -31,7 +32,7 @@ While it is on, it takes the place of Steam's Performance Overlay level. Turning
 ### Diagnostics in the panel
 
 - **Fan log**: the latest entries of the fan services for this boot.
-- **Games**: a short summary of the last three (temperature, speed, surges). Save the full record to Downloads as a CSV file. It covers the latest hours of play, stays on the console and is never sent anywhere.
+- **Games**: a short summary of the last three (temperature, speed, surges). Save the full record to Downloads as a CSV file. It covers the latest hours of play, stays on the console and is never sent anywhere. Turn it off with **Save game stats** in More options; what was already saved is kept.
 - **Return control to SteamOS**: emergency button that stops CoreSense and restarts SteamOS's fan control.
 
 ## Install
@@ -47,7 +48,9 @@ The plugin asks Decky for root access to manage temporary systemd units and the 
 | | Monitoring | Overlay | Fan control |
 |---|---|---|---|
 | Steam Deck LCD (Jupiter, BIOS F7A0106 or later, recognised Valve fan controller) | Yes | Yes | Yes |
-| Steam Deck OLED | Yes | Yes | No |
+| Steam Deck OLED (Galileo, BIOS F7G0007 or later, recognised Valve fan controller) | Yes | Yes | Experimental |
+
+Fan control on OLED uses the same checks and recovery as on LCD, with Valve's own OLED profile underneath, but it has only been tested with simulated hardware. The defaults were tuned on an LCD: adjust each mode to your liking.
 
 If the fan controller files of SteamOS do not match a supported Valve revision, fan control stays off and the panel says why.
 

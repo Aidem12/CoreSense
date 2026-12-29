@@ -51,8 +51,9 @@ class IntegrationSafetyTests(unittest.IsolatedAsyncioTestCase):
                   "FragmentPath": "/usr/lib/systemd/system/" + pc.NATIVE}
         idle = {**native, "ActiveState": "inactive", "SubState": "dead", "FragmentPath": ""}
         script = "7568c994d3213f3741c702994f846fd5a9bfee5317aaaf2a2f5b6e175e958a53"
-        hashes = {pc.SCRIPT: script, pc.PROFILE: pc.PROFILE_B, Path(native["FragmentPath"]): pc.UNIT_B}
-        hw = Mock()
+        hashes = {pc.SCRIPT: script, pc.PROFILES["Jupiter"]: pc.PROFILE_B["Jupiter"],
+                  pc.PROFILES["Galileo"]: pc.PROFILE_B["Galileo"], Path(native["FragmentPath"]): pc.UNIT_B}
+        hw = Mock(board="Jupiter")
         hw.sample.return_value = {"cpu": 60, "gpu": 60, "rpm": 3000}
 
         def check(first=native, last=idle, cut=0):
@@ -72,6 +73,12 @@ class IntegrationSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("No se pudo", check(last={**idle, "ActiveState": "maintenance"}))
         with self.assertRaises(RuntimeError):
             check(cut=1)
+        hw.board = "Galileo"
+        self.assertEqual(check(), "")
+        hashes[pc.PROFILES["Galileo"]] = pc.PROFILE_A["Galileo"]    # from another Valve release
+        self.assertEqual(check(), pc.NO_VERSION)
+        hw.board = "Fremont"
+        self.assertEqual(check(), pc.NO_VERSION)
 
     def test_host_systemctl_uses_an_isolated_system_bus_environment(self):
         with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/steam/lib", "DBUS_SYSTEM_BUS_ADDRESS": "invalid"}), \

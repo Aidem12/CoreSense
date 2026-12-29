@@ -155,9 +155,10 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         async with self.plugin.lock:
             await self.plugin._step()
         await self.plugin.set_profile(True)
-        quiet = {**self.plugin.config, "low": 66, "high": 74, "mode": "silent"}
+        before = self.plugin.book
+        quiet = {**self.plugin.effective(), "low": 66, "high": 74, "mode": "silent"}
         await self.plugin.save_settings(quiet)    # edits the game's curve, not the global one
-        self.assertNotEqual(self.plugin.config, quiet)
+        self.assertEqual(self.plugin.book, before)
         async with self.plugin.lock:
             await self.plugin._step()
         self.assertEqual(self.plugin.session.last_config, quiet)
@@ -171,7 +172,7 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         self.plugin.next_app_check = 0
         async with self.plugin.lock:
             await self.plugin._step()
-        self.assertEqual(self.plugin.session.last_config, self.plugin.config)
+        self.assertEqual(self.plugin.session.last_config, self.module.defaults("normal"))
         await self.plugin.delete_profile(570)
         self.assertEqual((await self.plugin.get_state())["profiles"], [])
 
@@ -218,12 +219,53 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
             path = Path(await self.plugin.export_games())
         self.assertIn("# journal mensaje", path.read_text(encoding="utf8"))
 
+    async def test_the_record_can_be_turned_off(self):
+        await self.start()
+        self.plugin.app = 570
+        self.assertTrue(self.plugin.prefs["record"])     # on unless the user says otherwise
+        await self.plugin.save_preferences({**self.plugin.prefs, "record": False})
+        await self.plugin._record()
+        self.assertEqual(self.plugin.recorder.pending, [])
+        await self.plugin.save_preferences({**self.plugin.prefs, "record": True})
+        await self.plugin._record()
+        self.assertEqual(len(self.plugin.recorder.pending), 1)
+
     async def test_a_record_that_cannot_be_written_does_not_stop_the_loop(self):
         await self.start()
         self.plugin.app = 570
         with patch.object(self.plugin.recorder, "add", return_value=True), \
                 patch.object(self.plugin.recorder, "flush", side_effect=OSError("disco lleno")):
             await self.plugin._record()
+
+    async def test_each_mode_keeps_its_own_values(self):
+        await self.start()
+        loud = {**self.module.defaults("loud"), "low": 50, "cap": 5500}
+        await self.plugin.save_settings(loud, False)             # saved without using it
+        state = await self.plugin.get_state()
+        self.assertEqual(state["settings"], self.module.defaults("normal"))
+        self.assertEqual(state["tuned"]["loud"], loud)
+        self.assertEqual(state["tuned"]["silent"], state["defaults"]["silent"])
+        await self.plugin.save_settings(state["tuned"]["loud"])
+        self.assertEqual(self.plugin.effective(), loud)
+        await self.start()                                       # and after a restart
+        self.assertEqual(self.plugin.effective(), loud)
+        await self.plugin.save_settings(self.module.defaults("loud"), False)   # back to the plugin's
+        self.assertEqual(self.plugin.effective(), self.module.defaults("loud"))
+        self.assertEqual(self.plugin.book["modes"], {})
+
+    async def test_values_for_one_game_do_not_change_the_others(self):
+        await self.start()
+        self.plugin.app = 570
+        await self.plugin.set_profile(True)
+        await self.plugin.save_settings({**self.module.defaults("silent"), "cap": 4000})
+        await self.plugin.save_settings({**self.module.defaults("loud"), "cap": 6800}, False)
+        self.assertEqual(self.plugin.effective()["cap"], 4000)
+        self.assertEqual(self.plugin.book["modes"], {})
+        await self.start()
+        self.plugin.app = 570
+        self.assertEqual((await self.plugin.get_state())["tuned"]["loud"]["cap"], 6800)
+        self.plugin.app = 0
+        self.assertEqual(self.plugin.effective(), self.module.defaults("normal"))
 
     async def test_curve_saved_by_an_older_version_is_kept_as_custom(self):
         (self.dir / "settings.json").write_text(
@@ -247,10 +289,10 @@ class PluginControlTests(unittest.IsolatedAsyncioTestCase):
         await check(99)
         self.emit.assert_not_called()
         await check(570)
-        low, high = self.plugin.config["low"], self.plugin.config["high"]
+        low, high = 55, 75
         self.emit.assert_awaited_with("curve_changed", 570, 99, False, low, high, "normal")
         await self.plugin.set_profile(True)
-        await self.plugin.save_settings({**self.plugin.config, "low": 50, "high": 70, "mode": "loud"})
+        await self.plugin.save_settings({**self.plugin.effective(), "low": 50, "high": 70, "mode": "loud"})
         await check(0)
         self.emit.assert_awaited_with("curve_changed", 0, 570, False, low, high, "normal")
         await check(570)

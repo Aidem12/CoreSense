@@ -35,6 +35,10 @@ class SensorTests(unittest.TestCase):
         path.write_text(value)
         return path
 
+    def board(self, name, bios):
+        self.file("class/dmi/id/board_name", name)
+        self.file("class/dmi/id/bios_version", bios)
+
     def hw(self):
         return Hardware(self.root, self.os_release)
 
@@ -48,11 +52,17 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(self.hw().sample(), {"cpu": 62, "gpu": None, "rpm": None})
 
     @patch("coresense.hardware.platform.system", return_value="Linux")
-    def test_recovery_releases_only_supported_lcd(self, _):
+    def test_recovery_releases_only_supported_boards(self, _):
         agent.release(self.hw())
         self.assertEqual(self.fan.read_text().strip(), "0")
-        for key, value in [("bios_version", "F7A0105"), ("board_name", "Galileo")]:
-            self.file("class/dmi/id/" + key, value)
+        self.board("Galileo", "F7G0112")
+        self.fan.write_text("3000")
+        agent.release(self.hw())
+        self.assertEqual(self.fan.read_text().strip(), "0")
+        self.assertEqual(self.hw().model, "Steam Deck OLED")
+        for board, bios in [("Jupiter", "F7A0105"), ("Galileo", "F7G0006"), ("Galileo", "F7A0131"),
+                            ("Jupiter", "F7G0112"), ("Fremont", "F7F0100"), ("", "")]:
+            self.board(board, bios)
             self.fan.write_text("3000")
             with self.assertRaises(RuntimeError):
                 agent.release(self.hw())

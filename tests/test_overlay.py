@@ -120,7 +120,7 @@ class PrefsTests(unittest.TestCase):
         self.assertFalse(data["auto_start"])
         self.assertFalse(data["overlay"]["enabled"])
         self.assertTrue(data["overlay"]["items"]["fps"])
-        for bad in ({"auto_start": 1}, {"overlay": {"position": "middle"}},
+        for bad in ({"auto_start": 1}, {"record": 1}, {"overlay": {"position": "middle"}},
                     {"overlay": {"font_size": 99}}, {"overlay": {"items": {"nope": True}}},
                     {"overlay": {"items": {"fps": "yes"}}}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

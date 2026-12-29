@@ -16,6 +16,7 @@ ITEMS = {
 }
 DEFAULTS = {
     "auto_start": False,
+    "record": True,
     "overlay": {"enabled": False, "position": "top-left", "font_size": 24, "items": dict(ITEMS)},
 }
 
@@ -28,6 +29,10 @@ def validate(data):
         if type(data["auto_start"]) is not bool:
             raise ValueError("Valor de inicio automático inválido")
         result["auto_start"] = data["auto_start"]
+    if "record" in data:
+        if type(data["record"]) is not bool:
+            raise ValueError("Valor de datos de partidas inválido")
+        result["record"] = data["record"]
     overlay = data.get("overlay", {})
     if not isinstance(overlay, dict):
         raise ValueError("Overlay inválido")

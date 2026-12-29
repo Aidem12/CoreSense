@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .control import MAX_RPM, MIN_RPM, atomic_json, saved_settings
+from .control import MAX_RPM, MIN_RPM, atomic_json, saved_book
 
 
 def _start_time(entry):
@@ -50,8 +50,9 @@ def _load(path):
 
 
 def load_profiles(path):
-    return {key: saved_settings(value) for key, value in _load(path).items()
-            if type(value.get("low")) is int and type(value.get("high")) is int}
+    return {key: saved_book(value) for key, value in _load(path).items()
+            if isinstance(value.get("modes"), dict)
+            or (type(value.get("low")) is int and type(value.get("high")) is int)}
 
 
 def save_profiles(path, profiles):

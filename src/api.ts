@@ -5,23 +5,25 @@ export type Mode = "silent" | "normal" | "loud" | "beta" | "custom";
 export type Config = {
   mode: Mode; low: number; high: number;
   min_speed: number; max_speed: number; spike: number; outer_angle: number;
+  cap: number; up: number;
 };
 export type Sample = { cpu: number | null; gpu: number | null; rpm: number | null };
 export type Point = Sample & { time: number };
 export type OverlayPrefs = { enabled: boolean; position: string; font_size: number; items: Record<string, boolean> };
-export type Prefs = { auto_start: boolean; overlay: OverlayPrefs };
+export type Prefs = { auto_start: boolean; record: boolean; overlay: OverlayPrefs };
 export type UpdatePrefs = (change: (prefs: Prefs) => Prefs, later?: boolean) => void;
 export type State = {
   model: string; settings: Config; sample: Sample; history: Point[];
   wanted: boolean; enabled: boolean; active: boolean; supported: boolean;
   reason: string; error: string; last_stop: string; retry_in: number;
   floor: number | null; command: number | null; full: boolean; tdp: number | null;
-  modes: Record<string, { aim: number; cap: number }>;
+  modes: Record<string, { aim: number }>;
+  tuned: Record<Mode, Config>; defaults: Record<Mode, Config>;
   prefs: Prefs; overlay_found: boolean; overlay_active: boolean;
-  app: number; has_profile: boolean; profiles: number[]; global_settings: Config;
+  app: number; has_profile: boolean; profiles: number[];
 };
 export const getState = callable<[], State>("get_state");
-export const saveSettings = callable<[Config], Config>("save_settings");
+export const saveSettings = callable<[Config, boolean], Config>("save_settings");
 export const savePreferences = callable<[Prefs], Prefs>("save_preferences");
 export const setEnabled = callable<[boolean], void>("set_enabled");
 export const recover = callable<[], boolean>("recover");
@@ -52,9 +54,14 @@ const MIN_RPM = 2200;
 const FLOOR = MIN_RPM * 100 / MAX_RPM;
 export const CHART_RATIO = 4;
 const slope = (c: Config) => Math.tan(c.outer_angle * Math.PI / 180) * CHART_RATIO;
-/** SteamOS's own curve (Valve's LCD profile), in %: the least the fan does at each temperature. */
-export const steamPercent = (t: number) =>
-  t < 55 ? 0 : t > 90 ? 100 : Math.min(100, (2.286 * t * t - 188.6 * t + 5457) * 100 / MAX_RPM);
+export const isOled = (state: State) => state.model.includes("OLED");
+/** SteamOS's own curve (Valve's profile), in %: the least the fan does at each temperature.
+ * On OLED it also follows the power, taken here at its limit. */
+export function steamPercent(t: number, state: State) {
+  const rpm = isOled(state) ? .762 * t * t - 26.7 * t + 1257 + Math.max(0, 225 * (state.tdp ?? 15) - 1575)
+    : t < 55 ? 0 : 2.286 * t * t - 188.6 * t + 5457;
+  return t > 90 ? 100 : Math.min(100, rpm * 100 / MAX_RPM);
+}
 export const aimOf = (c: Config, modes: State["modes"]) =>
   modes[c.mode] ? c.low + modes[c.mode].aim * (c.high - c.low) : null;
 export const startOf = (c: Config) =>
@@ -67,7 +74,7 @@ export function topPercent(t: number, c: Config, modes: State["modes"]) {
     if (t <= c.high) return Math.max(FLOOR, c.min_speed + (c.max_speed - c.min_speed) * (t - c.low) / (c.high - c.low));
     return Math.min(100, c.max_speed + (100 - c.max_speed) * (t - c.high) / (CEILING - c.high));
   }
-  const cap = mode.cap * 100 / MAX_RPM, aim = c.low + mode.aim * (c.high - c.low);
+  const cap = c.cap * 100 / MAX_RPM, aim = c.low + mode.aim * (c.high - c.low);
   if (t < aim) return FLOOR + (cap - FLOOR) * Math.max(0, t - c.low) / (aim - c.low);
   if (t <= c.high) return cap;
   const room = CEILING - c.high, bend = 1 + Math.min(1, (room - 5) / 5) / 2;
