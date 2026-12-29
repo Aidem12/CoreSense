@@ -1,8 +1,9 @@
 import { CSSProperties, useState } from "react";
 import {
-  CEILING, CHART_RATIO, Config, MAX_RPM, MODES, MODE_COLOR, MODE_NAME, Mode, State, aimOf, appName, deleteProfile, hottest,
+  CEILING, CHART_RATIO, Config, MAX_RPM, MODES, MODE_COLOR, Mode, State, aimOf, appName, deleteProfile, hottest, modeName,
   sameConfig, saveSettings, setEnabled, setProfile, startOf, steamPercent, topPercent,
 } from "./api";
+import { Text, percentUnit, t } from "./i18n";
 import { Act } from "./status";
 import { Button, CHECK, Fold, Icon, Segments, Slider, Switch } from "./ui";
 
@@ -30,7 +31,7 @@ function Chart({ config, state }: { config: Config; state: State }) {
   const top = line(start, RIGHT, most);
   const floor = `M${x(LEFT)},${y(0)}L${x(55)},${y(0)}L${line(55, RIGHT, least)}`;
   return <svg className="cs-chart" viewBox="0 0 270 121" role="img"
-    aria-label={config.mode === "custom" ? "Curva del ventilador según la temperatura" : "Margen del ventilador según la temperatura"}>
+    aria-label={t(config.mode === "custom" ? "Curva del ventilador según la temperatura" : "Margen del ventilador según la temperatura")}>
     <defs><linearGradient id="cs-line" gradientUnits="userSpaceOnUse" x1="26" x2="266">
       <stop offset=".25" stopColor="#4cc2ff" /><stop offset=".5" stopColor="#7bd88f" /><stop offset=".67" stopColor="#ffbe50" /><stop offset=".76" stopColor="#ff5448" />
     </linearGradient></defs>
@@ -53,7 +54,7 @@ export function CurveView({ state, busy, act }: { state: State; busy: boolean; a
   const saved = state.settings;
   const [draft, setDraft] = useState<Config>(saved);
   const [open, setOpen] = useState(false);
-  const mode = draft.mode, name = MODE_NAME[mode];
+  const mode = draft.mode, name = modeName(mode);
   const running = state.wanted && state.supported ? saved.mode : null;
   const values = !sameConfig({ ...draft, mode: saved.mode }, saved);
   const active = running === mode && !values;
@@ -73,45 +74,45 @@ export function CurveView({ state, busy, act }: { state: State; busy: boolean; a
     setDraft(await saveSettings(draft));
     if (!state.wanted) await setEnabled(true);
   });
-  const slider = (key: Exclude<keyof Config, "mode">, label: string, min: number, max: number, step: number, unit: string) =>
-    <Slider label={label} value={draft[key]} min={min} max={max} step={step} unit={unit} disabled={busy}
+  const slider = (key: Exclude<keyof Config, "mode">, label: Text, min: number, max: number, step: number, unit: string) =>
+    <Slider label={t(label)} value={draft[key]} min={min} max={max} step={step} unit={unit} disabled={busy}
       onChange={value => change({ [key]: value })} />;
-  const go = (save: string) => <Button className="cs-btn cs-go" disabled={busy || !state.supported} onPress={activate}>
-    {!state.supported ? "No disponible" : running === mode ? save : `Activar ${name}`}</Button>;
+  const go = (save: Text) => <Button className="cs-btn cs-go" disabled={busy || !state.supported} onPress={activate}>
+    {!state.supported ? t("No disponible") : running === mode ? t(save) : t("Activar {name}", { name })}</Button>;
 
   return <div className="cs-view" style={style}>
     <div className="cs-card">
       <div className="cs-modes"><Segments value={MODES.indexOf(mode)} onChange={index => change({ mode: MODES[index] })}
         items={MODES.map(key => ({
-          label: MODE_NAME[key],
+          label: modeName(key),
           content: <div className={key === running ? "cs-mode cs-live" : "cs-mode"} style={{ "--cs-mode": MODE_COLOR[key] } as CSSProperties}>
-            <Icon d={ICONS[key]} />{MODE_NAME[key]}{key === running && <i className="cs-mark" />}</div>,
+            <Icon d={ICONS[key]} />{modeName(key)}{key === running && <i className="cs-mark" />}</div>,
         }))} /></div>
       <div className="cs-buttons">{active
-        ? <div className="cs-done"><Icon d={CHECK} size={16} />{name} activo</div> : go("Guardar cambios")}</div>
+        ? <div className="cs-done"><Icon d={CHECK} size={16} />{t("{name} activo", { name })}</div> : go("Guardar cambios")}</div>
       <Chart config={draft} state={state} />
     </div>
     <div className="cs-card">
       {slider("low", "Empieza a", 45, 70, 1, "°")}
       {slider("high", "Límite", 50, 75, 1, "°")}
       {mode === "custom" && <div className="cs-view">
-        {slider("min_speed", "Giro al empezar", 30, 90, 5, " %")}
-        {slider("max_speed", "Giro en el límite", 30, 100, 5, " %")}
+        {slider("min_speed", "Giro al empezar", 30, 90, 5, percentUnit())}
+        {slider("max_speed", "Giro en el límite", 30, 100, 5, percentUnit())}
         {slider("spike", "Ignorar picos", 0, 20, 1, " s")}
         {slider("outer_angle", "Caída antes de empezar", 45, 85, 5, "°")}
         {values && <div className="cs-buttons">
-          <Button disabled={busy} onPress={() => setDraft({ ...saved, mode })}>Descartar</Button>{go("Guardar")}</div>}
+          <Button disabled={busy} onPress={() => setDraft({ ...saved, mode })}>{t("Descartar")}</Button>{go("Guardar")}</div>}
       </div>}
     </div>
     {state.app > 0 && <div className="cs-card">
-      <Switch label="Solo para este juego" detail={<div className="cs-cut">{appName(state.app)}</div>} checked={state.has_profile}
+      <Switch label={t("Solo para este juego")} detail={<div className="cs-cut">{appName(state.app)}</div>} checked={state.has_profile}
         disabled={busy} onChange={value => act(() => setProfile(value))} />
     </div>}
-    {state.profiles.some(id => id !== state.app) && <Fold label="Juegos guardados" open={open} onToggle={() => setOpen(!open)}>
+    {state.profiles.some(id => id !== state.app) && <Fold label={t("Juegos guardados")} open={open} onToggle={() => setOpen(!open)}>
       <div className="cs-card" style={{ marginTop: 0, paddingTop: 2 }}>
         {state.profiles.filter(id => id !== state.app).map(id => <div key={id} className="cs-buttons" style={{ alignItems: "center" }}>
           <div className="cs-cut cs-b" style={{ flex: 1 }}>{appName(id)}</div>
-          <div style={{ width: 76, display: "flex" }}><Button disabled={busy} label={`Borrar ${appName(id)}`} onPress={() => act(() => deleteProfile(id))}>Borrar</Button></div>
+          <div style={{ width: 76, display: "flex" }}><Button disabled={busy} label={t("Borrar {name}", { name: appName(id) })} onPress={() => act(() => deleteProfile(id))}>{t("Borrar")}</Button></div>
         </div>)}
       </div>
     </Fold>}

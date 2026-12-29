@@ -1,6 +1,6 @@
 # CoreSense: estado
 
-Versión 0.3.3 (antes «Decky Thermal Guardian» 0.1.0).
+Versión 0.4.0 (antes «Decky Thermal Guardian» 0.1.0).
 
 ## Decisiones
 
@@ -37,7 +37,14 @@ Versión 0.3.3 (antes «Decky Thermal Guardian» 0.1.0).
 - 0.3.2: temperatura lenta (`APPROACH`) en el tramo bajo el objetivo, bajada de 8 RPM/s (`EASE_DOWN`), regreso gradual a Valve (`LANDING`) y suspensión distinguida de un fallo (`Suspended`). Repitiendo esas partidas con un modelo térmico aproximado bajan las oscilaciones entre un 25 y un 70 %. Validado en la Deck solo en escenas exigentes.
 - 0.3.2, alternando perfiles en Days Gone (4 tandas de 4 min, 11 W): `loud` 72,8 °C y 6310 RPM, `beta` 74,5 °C y 5820. El propietario conserva ambos y acepta que el ventilador quede hasta 120 RPM sobre el tope (`OUT_DEADBAND`).
 
+## Idiomas (0.4.0)
+
+- El idioma sale de `SteamClient.Settings.GetCurrentLanguage()` (`spanish` y `latam` → español; el resto → inglés), con `navigator.language` como respaldo. Al cambiar el idioma, Steam se reinicia y el plugin con él.
+- El backend sigue escribiendo en español y el panel traduce sus mensajes, también dentro de las líneas del registro. El CSV no se traduce.
+
 ## Pendiente de validar en una LCD real
+
+- Que el panel tome el idioma de Steam (probado solo con un Steam simulado).
 
 - Perfiles adaptativos: ruido y temperatura de cada uno en juegos reales, y cuántas veces se llega a 80 °C.
 - Panel nuevo en el menú rápido: foco con el mando, arrastre de los deslizadores y pausa de las animaciones al cerrarlo.
