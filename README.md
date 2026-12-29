@@ -2,17 +2,17 @@
 
 Decky Loader plugin for Steam Deck that keeps CPU and GPU temperatures inside a range you choose with as little fan noise as possible, and replaces Steam's performance overlay with a horizontal overlay you can configure metric by metric. Everything is done from the Quick Access Menu: no Desktop Mode or terminal needed.
 
-The panel is in Spanish.
+The panel is in English or Spanish. It follows the language of the console: Spanish if Steam is in Spanish, English for any other language.
 
 ## Features
 
 ### Adaptive fan control (Steam Deck LCD)
 
-- **Five modes**: Silencioso, Normal, Ruidoso, Fuerte (Ruidoso with a lower top speed) and Propia (your own curve). Browsing a mode only shows it; its button activates it and replaces the previous one. For all but Propia you only choose the temperature where cooling starts (45–70 °C) and the limit (50–75 °C).
-- **It adapts to each game.** Instead of following a fixed curve, every mode but Propia holds a temperature inside your range by learning the fan speed that game needs. The learned speed is remembered per game and used as the starting point next time.
-- **Contained before it is hot.** Up to the limit each mode has a maximum speed (Silencioso 4500, Normal 5300, Fuerte 5800 and Ruidoso 6300 RPM). From the limit it opens gradually and reaches full speed at 80 °C, in every mode. Two readings in a row at 90 °C ask for full speed at once. Full speed at 80 °C does not guarantee that the console never goes above it: past that point only a lower FPS or TDP limit helps.
+- **Five modes**: Quiet, Normal, Loud, Strong (Loud with a lower top speed) and Custom (your own curve). In Spanish: Silencioso, Normal, Ruidoso, Fuerte and Propia. Browsing a mode only shows it; its button activates it and replaces the previous one. For all but Custom you only choose the temperature where cooling starts (45–70 °C) and the limit (50–75 °C).
+- **It adapts to each game.** Instead of following a fixed curve, every mode but Custom holds a temperature inside your range by learning the fan speed that game needs. The learned speed is remembered per game and used as the starting point next time.
+- **Contained before it is hot.** Up to the limit each mode has a maximum speed (Quiet 4500, Normal 5300, Strong 5800 and Loud 6300 RPM). From the limit it opens gradually and reaches full speed at 80 °C, in every mode. Two readings in a row at 90 °C ask for full speed at once. Full speed at 80 °C does not guarantee that the console never goes above it: past that point only a lower FPS or TDP limit helps.
 - **No surges.** It follows the median of the last 15 seconds of the hottest of CPU and GPU, so opening an app or loading a level is not heard, and the speed changes slowly.
-- **Propia**: choose the fan speed at the start and at the limit, how long a spike is ignored and how steeply the fan slows down below the start. From the limit it also goes in a straight line to full speed at 80 °C. Curves saved by earlier versions become this mode; limits above 75 °C come down to 75 °C.
+- **Custom**: choose the fan speed at the start and at the limit, how long a spike is ignored and how steeply the fan slows down below the start. From the limit it also goes in a straight line to full speed at 80 °C. Curves saved by earlier versions become this mode; limits above 75 °C come down to 75 °C.
 - **Below the start SteamOS decides**, so the fan can stop at idle. CoreSense can only ask for more speed than SteamOS, never less: SteamOS's own curve (dashed on the chart) is the quietest possible.
 - **Per-game settings**: while a game is running, give it its own mode and temperatures. They are used only while that game is open.
 - **Notifications**: when a game starts or closes, a toast shows the mode and range in use. Only while fan control is on.

@@ -3,8 +3,9 @@ import { staticClasses, useQuickAccessVisible } from "@decky/ui";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaFan, FaHome, FaThermometerHalf } from "react-icons/fa";
 import type { IconType } from "react-icons";
-import { MODE_COLOR, MODE_NAME, Mode, Prefs, State, UpdatePrefs, appName, getState, heat, hottest, message, savePreferences } from "./api";
+import { MODE_COLOR, Mode, Prefs, State, UpdatePrefs, appName, getState, heat, hottest, message, modeName, savePreferences } from "./api";
 import { CurveView } from "./curve";
+import { Text, detectLanguage, said, t } from "./i18n";
 import { OverlayView } from "./overlay";
 import { StatusView } from "./status";
 import { CSS } from "./styles";
@@ -13,7 +14,7 @@ import { Note, Segments } from "./ui";
 const POLL_MS = 1500;
 const POLL_HIDDEN_MS = 15000;
 const SAVE_DELAY_MS = 300;
-const TABS = ["Estado", "Curva", "Overlay"];
+const TABS: Text[] = ["Estado", "Curva", "Overlay"];
 let lastTab = 0; // kept while the menu is closed
 
 /** Preferences change on screen at once. Slider steps are saved together when it stops moving. */
@@ -107,10 +108,10 @@ function Panel() {
   const style = temp != null ? { "--cs-heat": heat(temp, state!.settings) } as CSSProperties : undefined;
   return <div className={visible ? "cs" : "cs cs-hidden"} style={style}>
     <style>{CSS}</style>
-    {!state || !prefs ? <div className="cs-card cs-dim">{offline ? "Sin conexión. Reintentando…" : "Leyendo sensores…"}</div> : <>
-      <Segments items={TABS.map(label => ({ label }))} value={tab} onChange={index => { lastTab = index; setTab(index); setError(""); }} />
-      {offline && <Note>Sin conexión · última lectura</Note>}
-      {error && error !== state.error && <Note bad>{error}</Note>}
+    {!state || !prefs ? <div className="cs-card cs-dim">{t(offline ? "Sin conexión. Reintentando…" : "Leyendo sensores…")}</div> : <>
+      <Segments items={TABS.map(label => ({ label: t(label) }))} value={tab} onChange={index => { lastTab = index; setTab(index); setError(""); }} />
+      {offline && <Note>{t("Sin conexión · última lectura")}</Note>}
+      {error && error !== state.error && <Note bad>{said(error)}</Note>}
       {tab === 0 && <StatusView state={state} prefs={prefs} busy={busy || offline} visible={visible} act={act} onPrefs={update} />}
       {/* Another game or its own settings: a new key drops the changes made for the previous one. */}
       {tab === 1 && <CurveView key={`${state.app}:${state.has_profile}`} state={state} busy={busy || offline} act={act} />}
@@ -144,12 +145,12 @@ function Swatch({ color, Icon }: { color: string; Icon: IconType }) {
 }
 
 function curveToast(app: number, previous: number, own: boolean, low: number, high: number, mode: Mode) {
-  const using = `${MODE_NAME[mode]} · ${low}–${high} °C`;
+  const using = `${modeName(mode)} · ${low}–${high} °C`;
   const name = app ? appName(app) : previous ? appName(previous) : "";
-  const title = app ? name : "De vuelta al menú";
+  const title = app ? name : t("De vuelta al menú");
   const body = app
-    ? (own ? `${using} · solo este juego` : using)
-    : `${name ? `${name} se cerró. ` : ""}${using}`;
+    ? (own ? t("{using} · solo este juego", { using }) : using)
+    : `${name ? t("{name} se cerró. ", { name }) : ""}${using}`;
   toaster.toast({
     title: title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1)}…` : title,
     body: <span style={{ display: "block", whiteSpace: "normal", overflowWrap: "anywhere", lineHeight: 1.3 }}>
@@ -163,6 +164,7 @@ function curveToast(app: number, previous: number, own: boolean, low: number, hi
 }
 
 export default definePlugin(() => {
+  void detectLanguage();
   const listener = addEventListener<[number, number, boolean, number, number, Mode]>("curve_changed", curveToast);
   return {
     name: "CoreSense",
