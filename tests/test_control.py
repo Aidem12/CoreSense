@@ -6,12 +6,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
 from coresense.control import (
     CEILING, CUSTOM_UP, DEFAULTS, EASE_DOWN, FLOOR, FULL_UP, FanCurve, LANDING, MAX_RPM, MIN_RPM, MODES, aim, cap,
-    curve_percent, curve_rpm, curve_start, outer_slope, saved_settings, settings,
+    curve_percent, curve_rpm, curve_start, defaults, mode_settings, outer_slope, saved_book, saved_settings, settings,
 )
 from coresense.platform_control import valid_lease
 
 CUSTOM = {**DEFAULTS, "mode": "custom", "low": 60, "high": 75, "min_speed": 30, "max_speed": 70}
-ADAPTIVE = {name: {**DEFAULTS, "mode": name} for name in MODES}
+ADAPTIVE = {name: defaults(name) for name in MODES}
 
 
 def valve(temp):
@@ -58,18 +58,38 @@ class SettingsTests(unittest.TestCase):
         for patch in ({"mode": "turbo"}, {"mode": None}, {"low": 40}, {"low": 71}, {"high": 59}, {"high": 76},
                       {"min_speed": 20}, {"max_speed": 25}, {"max_speed": 101}, {"low": True},
                       {"min_speed": 50.5}, {"spike": 21}, {"spike": -1}, {"spike": "8"},
-                      {"outer_angle": 44}, {"outer_angle": 86}, {"outer_angle": 60.0}):
+                      {"outer_angle": 44}, {"outer_angle": 86}, {"outer_angle": 60.0},
+                      {"cap": 2900}, {"cap": 7100}, {"up": 10}, {"up": 130}, {"cap": 5000.0}):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 settings({**DEFAULTS, **patch})
 
     def test_curves_from_older_versions_become_the_custom_mode(self):
         old = {"low": 60, "high": 72, "min_speed": 35, "max_speed": 85, "spike": 5, "outer_angle": 70}
-        self.assertEqual(saved_settings(old), {**old, "mode": "custom"})
+        self.assertEqual(saved_settings(old), {**DEFAULTS, **old, "mode": "custom"})
         four = {k: old[k] for k in ("low", "high", "min_speed", "max_speed")}
         self.assertEqual(saved_settings(four), {**DEFAULTS, **four, "mode": "custom"})
         # Limits above today's maximum come down to it, keeping the gap.
         high = saved_settings({**old, "low": 78, "high": 85})
         self.assertEqual((high["low"], high["high"], high["max_speed"]), (70, 75, 85))
+
+    def test_temperatures_from_before_0_5_apply_to_every_mode(self):
+        old = {"mode": "loud", "low": 60, "high": 72, "min_speed": 40, "max_speed": 80, "spike": 5, "outer_angle": 70}
+        book = saved_book(old)
+        self.assertEqual(book["mode"], "loud")
+        self.assertEqual(mode_settings(book), {**defaults("loud"), "low": 60, "high": 72})
+        self.assertEqual(mode_settings(book, "silent"), {**defaults("silent"), "low": 60, "high": 72})
+        self.assertEqual(mode_settings(book, "custom"), {**defaults("custom"), **old, "mode": "custom"})
+        self.assertEqual(saved_book(book), book)
+        self.assertEqual(saved_book({**DEFAULTS})["modes"], {})
+
+    def test_damaged_books_take_the_defaults(self):
+        clean = {"mode": "normal", "modes": {}}
+        for bad in (None, [], {"mode": "turbo", "modes": {}}, {"mode": ["x"], "modes": {"loud": 3, "x": {}}},
+                    {"mode": "normal", "modes": {"loud": {"low": "a", "cap": 99}}}):
+            with self.subTest(bad=bad):
+                self.assertEqual(saved_book(bad), clean)
+        kept = saved_book({"mode": "loud", "modes": {"loud": {"low": 60, "high": 70, "cap": 99999}}})
+        self.assertEqual(mode_settings(kept), {**defaults("loud"), "low": 60, "high": 70})
 
     def test_other_formats(self):
         self.assertEqual(saved_settings({"low": 64, "high": 74}), {**DEFAULTS, "low": 64, "high": 74})
@@ -196,6 +216,13 @@ class AdaptiveTests(unittest.TestCase):
             brief = hold(ctl, config["low"] + 2, config, 400, 45)
             self.assertLess(before - brief, 45 * EASE_DOWN + 1, name)
             self.assertLess(hold(ctl, config["low"] + 2, config, 445, 600), brief - 500, name)   # it does if it lasts
+
+    def test_the_user_sets_the_cap_and_how_fast_it_speeds_up(self):
+        ctl, config = FanCurve(), {**defaults("loud"), "cap": 4200, "up": 20}
+        first = hold(ctl, 74, config, 0, 1, rpm=3000)
+        self.assertLessEqual(hold(ctl, 74, config, 1, 10) - first, 10 * 20 + 1)
+        self.assertLessEqual(hold(ctl, 74, config, 11, 400), 4201)
+        self.assertGreater(hold(FanCurve(), 81, config, 0, 200), MAX_RPM - 1)   # CEILING still opens it fully
 
     def test_beta_is_loud_with_a_lower_cap(self):
         self.assertEqual({**MODES["beta"], "cap": MODES["loud"]["cap"]}, MODES["loud"])

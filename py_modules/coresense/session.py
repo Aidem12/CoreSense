@@ -102,8 +102,8 @@ class Session:
     def begin(self, hw, config, app=0, hint=None):
         if self.key is not None:
             raise RuntimeError("La sesión ya está iniciada")
-        if not hw.lcd_interface():
-            raise RuntimeError("Interfaz LCD incompatible")
+        if not hw.fan_interface():
+            raise RuntimeError("Interfaz del ventilador incompatible")
         private_dir(RUN)
         try:
             with lease_lock():

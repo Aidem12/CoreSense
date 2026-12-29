@@ -1,6 +1,6 @@
 import { CSSProperties, useState } from "react";
 import {
-  CEILING, CHART_RATIO, Config, MAX_RPM, MODES, MODE_COLOR, Mode, State, aimOf, appName, deleteProfile, hottest, modeName,
+  CEILING, CHART_RATIO, Config, MAX_RPM, MODES, MODE_COLOR, Mode, State, aimOf, appName, deleteProfile, hottest, isOled, modeName,
   sameConfig, saveSettings, setEnabled, setProfile, startOf, steamPercent, topPercent,
 } from "./api";
 import { Text, percentUnit, t } from "./i18n";
@@ -26,10 +26,10 @@ function Chart({ config, state }: { config: Config; state: State }) {
     return [...points, `${x(to).toFixed(1)},${y(f(to)).toFixed(1)}`].join("L");
   };
   const start = startOf(config), aim = aimOf(config, state.modes), temp = hottest(state.sample);
-  const least = (t: number) => steamPercent(t);
+  const least = (t: number) => steamPercent(t, state);
   const most = (t: number) => Math.max(least(t), topPercent(t, config, state.modes));
   const top = line(start, RIGHT, most);
-  const floor = `M${x(LEFT)},${y(0)}L${x(55)},${y(0)}L${line(55, RIGHT, least)}`;
+  const floor = isOled(state) ? `M${line(LEFT, RIGHT, least)}` : `M${x(LEFT)},${y(0)}L${x(55)},${y(0)}L${line(55, RIGHT, least)}`;
   return <svg className="cs-chart" viewBox="0 0 270 121" role="img"
     aria-label={t(config.mode === "custom" ? "Curva del ventilador según la temperatura" : "Margen del ventilador según la temperatura")}>
     <defs><linearGradient id="cs-line" gradientUnits="userSpaceOnUse" x1="26" x2="266">
@@ -49,61 +49,76 @@ function Chart({ config, state }: { config: Config; state: State }) {
   </svg>;
 }
 
-/** Choosing a mode only shows it. It starts working with its button. */
+/** Choosing a mode only shows it. It starts working with its button. Each one keeps the
+ * user's own values, which can be saved without using it. */
 export function CurveView({ state, busy, act }: { state: State; busy: boolean; act: Act }) {
   const saved = state.settings;
-  const [draft, setDraft] = useState<Config>(saved);
+  const [mode, setMode] = useState<Mode>(saved.mode);
+  const [edits, setEdits] = useState<Partial<Record<Mode, Config>>>({});
   const [open, setOpen] = useState(false);
-  const mode = draft.mode, name = modeName(mode);
+  const [tuning, setTuning] = useState(false);
+  const draft = edits[mode] ?? state.tuned[mode], name = modeName(mode);
   const running = state.wanted && state.supported ? saved.mode : null;
-  const values = !sameConfig({ ...draft, mode: saved.mode }, saved);
+  const values = !sameConfig(draft, state.tuned[mode]);
   const active = running === mode && !values;
   const style = { "--cs-mode": MODE_COLOR[mode] } as CSSProperties;
 
   function change(patch: Partial<Config>) {
-    setDraft(previous => {
-      const next = { ...previous, ...patch };
+    setEdits(previous => {
+      const next = { ...(previous[mode] ?? state.tuned[mode]), ...patch };
       if (patch.low != null) next.high = Math.max(next.high, next.low + 5);
       if (patch.high != null) next.low = Math.min(next.low, next.high - 5);
       if (patch.min_speed != null) next.max_speed = Math.max(next.max_speed, next.min_speed);
       if (patch.max_speed != null) next.min_speed = Math.min(next.min_speed, next.max_speed);
-      return next;
+      return { ...previous, [mode]: next };
     });
   }
+  const store = async (config: Config, use: boolean) => {
+    const done = await saveSettings(config, use);
+    setEdits(previous => ({ ...previous, [mode]: done }));
+  };
   const activate = () => act(async () => {
-    setDraft(await saveSettings(draft));
+    await store(draft, true);
     if (!state.wanted) await setEnabled(true);
   });
   const slider = (key: Exclude<keyof Config, "mode">, label: Text, min: number, max: number, step: number, unit: string) =>
     <Slider label={t(label)} value={draft[key]} min={min} max={max} step={step} unit={unit} disabled={busy}
       onChange={value => change({ [key]: value })} />;
-  const go = (save: Text) => <Button className="cs-btn cs-go" disabled={busy || !state.supported} onPress={activate}>
-    {!state.supported ? t("No disponible") : running === mode ? t(save) : t("Activar {name}", { name })}</Button>;
 
   return <div className="cs-view" style={style}>
     <div className="cs-card">
-      <div className="cs-modes"><Segments value={MODES.indexOf(mode)} onChange={index => change({ mode: MODES[index] })}
+      <div className="cs-modes"><Segments value={MODES.indexOf(mode)} onChange={index => setMode(MODES[index])}
         items={MODES.map(key => ({
           label: modeName(key),
           content: <div className={key === running ? "cs-mode cs-live" : "cs-mode"} style={{ "--cs-mode": MODE_COLOR[key] } as CSSProperties}>
             <Icon d={ICONS[key]} />{modeName(key)}{key === running && <i className="cs-mark" />}</div>,
         }))} /></div>
       <div className="cs-buttons">{active
-        ? <div className="cs-done"><Icon d={CHECK} size={16} />{t("{name} activo", { name })}</div> : go("Guardar cambios")}</div>
+        ? <div className="cs-done"><Icon d={CHECK} size={16} />{t("{name} activo", { name })}</div>
+        : <Button className="cs-btn cs-go" disabled={busy || !state.supported} onPress={activate}>
+          {!state.supported ? t("No disponible") : running === mode ? t("Guardar cambios") : t("Activar {name}", { name })}</Button>}</div>
       <Chart config={draft} state={state} />
     </div>
-    <div className="cs-card">
-      {slider("low", "Empieza a", 45, 70, 1, "°")}
-      {slider("high", "Límite", 50, 75, 1, "°")}
-      {mode === "custom" && <div className="cs-view">
-        {slider("min_speed", "Giro al empezar", 30, 90, 5, percentUnit())}
-        {slider("max_speed", "Giro en el límite", 30, 100, 5, percentUnit())}
-        {slider("spike", "Ignorar picos", 0, 20, 1, " s")}
-        {slider("outer_angle", "Caída antes de empezar", 45, 85, 5, "°")}
-        {values && <div className="cs-buttons">
-          <Button disabled={busy} onPress={() => setDraft({ ...saved, mode })}>{t("Descartar")}</Button>{go("Guardar")}</div>}
-      </div>}
-    </div>
+    <Fold label={t("Personalizar {name}", { name })} open={tuning} onToggle={() => setTuning(!tuning)}>
+      <div className="cs-card" style={{ marginTop: 0 }}>
+        {slider("low", "Empieza a", 45, 70, 1, "°")}
+        {slider("high", "Límite", 50, 75, 1, "°")}
+        {mode === "custom" ? <>
+          {slider("min_speed", "Giro al empezar", 30, 90, 5, percentUnit())}
+          {slider("max_speed", "Giro en el límite", 30, 100, 5, percentUnit())}
+          {slider("spike", "Ignorar picos", 0, 20, 1, " s")}
+          {slider("outer_angle", "Caída antes de empezar", 45, 85, 5, "°")}
+        </> : <>
+          {slider("cap", "Giro máximo", 3000, 7000, 100, " RPM")}
+          {slider("up", "Rapidez al acelerar", 20, 120, 10, " RPM/s")}
+        </>}
+        <div className="cs-buttons">
+          <Button disabled={busy || (sameConfig(draft, state.defaults[mode]) && !values)}
+            onPress={() => act(() => store(state.defaults[mode], false))}>{t("Por defecto")}</Button>
+          <Button disabled={busy || !values} onPress={() => act(() => store(draft, false))}>{t("Guardar")}</Button>
+        </div>
+      </div>
+    </Fold>
     {state.app > 0 && <div className="cs-card">
       <Switch label={t("Solo para este juego")} detail={<div className="cs-cut">{appName(state.app)}</div>} checked={state.has_profile}
         disabled={busy} onChange={value => act(() => setProfile(value))} />

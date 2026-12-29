@@ -19,6 +19,11 @@ def number(path, scale, low, high):
         return None
 
 
+# Oldest BIOS of each board where fan1_target takes RPM and 0 gives the fan back to the EC
+# (bios_compatibility_check in Valve's fancontrol.py).
+BIOS = {"Jupiter": ("F7A", 106), "Galileo": ("F7G", 7)}
+
+
 class Hardware:
     def __init__(self, sys=Path("/sys"), os_release=Path("/etc/os-release")):
         dmi = sys / "class/dmi/id"
@@ -67,7 +72,7 @@ class Hardware:
         return round(value, 1) if value is not None else None
 
     def native_inputs_ready(self):
-        # These are also needed by the supported Valve LCD profiles (including SSD cooling).
+        # These are also needed by the supported Valve profiles (including SSD cooling).
         for name, leaf, scale, low, high in (
             ("acpitz", "temp1_input", 1000, 1, 114),
             ("amdgpu", "power1_average", 1_000_000, 0, 100),
@@ -78,10 +83,11 @@ class Hardware:
                 return False
         return True
 
-    def lcd_interface(self):
-        version = re.fullmatch(r"F7A(\d{4}).*", self.bios)
+    def fan_interface(self):
+        family, oldest = BIOS.get(self.board, ("", 0))
+        version = re.fullmatch(family + r"(\d{4}).*", self.bios) if family else None
         return (platform.system() == "Linux" and self.steamos and self.vendor == "Valve"
-                and self.board == "Jupiter" and version is not None and int(version[1]) >= 106
+                and version is not None and int(version[1]) >= oldest
                 and self.fan is not None and (self.fan / "fan1_target").is_file()
                 and os.access(self.fan / "fan1_target", os.W_OK))
 
