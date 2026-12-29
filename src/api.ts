@@ -1,4 +1,5 @@
 import { callable } from "@decky/api";
+import { Text, t } from "./i18n";
 
 export type Mode = "silent" | "normal" | "loud" | "beta" | "custom";
 export type Config = {
@@ -37,9 +38,10 @@ export const deleteProfile = callable<[number], void>("delete_profile");
 export const MAX_RPM = 7300;
 export const CEILING = 80;
 export const MODES: Mode[] = ["silent", "normal", "loud", "beta", "custom"];
-export const MODE_NAME: Record<Mode, string> = {
+const MODE_NAME: Record<Mode, Text> = {
   silent: "Silencioso", normal: "Normal", loud: "Ruidoso", beta: "Fuerte", custom: "Propia",
 };
+export const modeName = (mode: Mode) => t(MODE_NAME[mode]);
 export const MODE_COLOR: Record<Mode, string> = {
   silent: "#67b7ff", normal: "#5fd39a", loud: "#ffb04d", beta: "#ff8f7a", custom: "#b69cff",
 };

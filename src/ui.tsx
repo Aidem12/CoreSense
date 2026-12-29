@@ -1,5 +1,6 @@
 import { Focusable, GamepadEvent } from "@decky/ui";
 import { PointerEvent, ReactNode, useEffect, useRef } from "react";
+import { t } from "./i18n";
 
 const DIR_LEFT = 11;
 const DIR_RIGHT = 12;
@@ -105,7 +106,7 @@ export function Fan({ percent, paused, label }: { percent: number; paused: boole
   useEffect(() => {
     spin.current?.updatePlaybackRate(paused || percent < 3 ? 0 : .35 + percent / 100 * 3);
   }, [paused, percent]);
-  return <svg className="cs-fan" viewBox="-60 -60 120 120" role="img" aria-label={`Temperatura ${label}, ventilador al ${Math.round(percent)} %`}>
+  return <svg className="cs-fan" viewBox="-60 -60 120 120" role="img" aria-label={t("Temperatura {temp}, ventilador al {percent} %", { temp: label, percent: Math.round(percent) })}>
     <circle className="cs-line" r="56" />
     <circle className="cs-line cs-value" r="56" pathLength="100" transform="rotate(-90)"
       strokeDasharray={`${percent} 100`} opacity={percent < 1 ? 0 : 1} />

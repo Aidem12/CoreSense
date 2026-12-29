@@ -30,7 +30,7 @@ Guide for agents working on CoreSense.
   - `record.py`: local record of each game (`partidas.csv` in the plugin log folder, one line per second, at most two 3 MB files), its summary and the export to Downloads.
   - `overlay.py`: finds mangoapp's `MANGOHUD_CONFIGFILE`, writes the CoreSense config in place and restores Steam's.
 - `systemd/`: agent and units copied to `/run` (`coresense-fan.service`, `coresense-restore.service`, `coresense-restore.timer`).
-- `src/`: panel. `index.tsx` (polling, tabs, toasts), `status.tsx`, `curve.tsx`, `overlay.tsx`, `ui.tsx` (controls, fan), `styles.ts`, `api.ts` (types, backend calls and the shapes drawn on the chart, which mirror `control.py`).
+- `src/`: panel. `index.tsx` (polling, tabs, toasts), `status.tsx`, `curve.tsx`, `overlay.tsx`, `ui.tsx` (controls, fan), `styles.ts`, `i18n.ts` (Spanish and English texts; Spanish is the key, also for backend messages), `api.ts` (types, backend calls and the shapes drawn on the chart, which mirror `control.py`).
 - `tools/package.py`: builds `out/CoreSense-v<version>.zip`.
 
 ## Backend API
@@ -40,6 +40,10 @@ Guide for agents working on CoreSense.
 ## Backend events
 
 `curve_changed(app, previous, has_profile, low, high, mode)`: emitted when the running game changes while fan control is on.
+
+## Languages
+
+Spanish and English, chosen from Steam's language. Write texts in Spanish through `t()`; messages from the backend are shown with `said()`. Every new text needs its English version in `src/i18n.ts`: the typecheck covers the panel and `tests/test_translations.py` the backend.
 
 ## Validation
 
